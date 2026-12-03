@@ -202,6 +202,33 @@ def test_add_meta_from_hdf5(tmp_path: Path) -> None:
         assert stored["dataset_meta"]["n_subjects"] == 2
 
 
+def test_add_with_missing_module(tmp_path: Path) -> None:
+    """Test that the modules in `with` are not needed to add features.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        Pytest fixture that provides a temporary directory.
+
+    """
+    registry_path = tmp_path / "test_registry"
+    create(registry_path)
+    # Not installed, as the package of a custom datagrabber can be; the
+    # storage URI stays relative to the YAML
+    with (TESTS_DIR / "valid.yaml").open("r") as f:
+        contents = yaml.load(f)
+    contents["with"] = ["julio_not_installed_module"]
+    contents["storage"]["uri"] = os.path.relpath(
+        TESTS_DIR / "store.hdf5", tmp_path
+    )
+    yaml_path = tmp_path / "with_missing_module.yaml"
+    with yaml_path.open("w") as f:
+        yaml.dump(contents, stream=f)
+    add(yaml_path=yaml_path, registry_path=registry_path)
+    f_dir = registry_path / "features"
+    assert len(list(f_dir.glob("*-meta.yaml"))) == 2
+
+
 @pytest.mark.parametrize(
     "yml",
     [
