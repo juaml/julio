@@ -11,6 +11,9 @@ pages:
     # Pin the version (e.g., julio==X.Y.Z) to build the site always the same
     # way
     - python -m pip install julio
+    # git-annex commits when installing the nested registries
+    - git config --global user.name julio
+    - git config --global user.email julio@localhost
     - julio build --registry . --output public
   artifacts:
     paths:

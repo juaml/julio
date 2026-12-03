@@ -33,7 +33,11 @@ jobs:
           # same way
           python -m pip install julio
       - name: Build the site
-        run: julio build --registry . --output _site
+        run: |
+          # git-annex commits when installing the nested registries
+          git config --global user.name julio
+          git config --global user.email julio@localhost
+          julio build --registry . --output _site
       - name: Push the site to the pages branch
         run: |
           cd _site
