@@ -1,3 +1,10 @@
+# The human-readable names, descriptions and tags of the datagrabbers and the
+# markers. The markers with several outputs (e.g., ALFF and fALFF) list them
+# in `outputs`, with their names: the output of a feature is the one at the
+# end of its name (e.g., BOLD_schaefer100x7_falff).
+# A mapping can also `match` the parameters of the component (e.g., the
+# `datadir` of a PatternDataGrabber), to tell apart the datasets read with the
+# same datagrabber.
 mappings:
 
   datagrabbers:
@@ -133,6 +140,9 @@ mappings:
         - ALFF/fALFF
         - Parcellation
       description: Amplitude of low-frequency fluctuations (ALFF) and fractional ALFF (fALFF) computed on parcellations
+      outputs:
+        alff: ALFF
+        falff: fALFF
 
     - class: ALFFSpheres
       display_name: ALFF / fALFF
@@ -141,6 +151,9 @@ mappings:
         - ALFF/fALFF
         - Coordinates
       description: Amplitude of low-frequency fluctuations (ALFF) and fractional ALFF (fALFF) computed on coordinates
+      outputs:
+        alff: ALFF
+        falff: fALFF
 
     - class: ALFFMaps
       display_name: ALFF / fALFF
@@ -149,6 +162,9 @@ mappings:
         - ALFF/fALFF
         - Maps
       description: Amplitude of low-frequency fluctuations (ALFF) and fractional ALFF (fALFF) computed on maps
+      outputs:
+        alff: ALFF
+        falff: fALFF
 
     - class: ReHoParcels
       display_name: Regional Homogeneity
@@ -291,3 +307,8 @@ mappings:
         - sMRI
         - BrainPrint
       description: Computed BrainPrint measure from FreeSurfer-derived surface data
+      outputs:
+        areas: BrainPrint areas
+        distances: BrainPrint distances
+        eigenvalues: BrainPrint eigenvalues
+        volumes: BrainPrint volumes

@@ -117,6 +117,38 @@ mappings:
     - ...
 ```
 
+The mappings are found by the class of the component. To tell apart the
+datasets read with the same datagrabber (e.g., `PatternDataGrabber`), a mapping
+can also `match` its parameters, as set in the junifer YAML: the path of each
+parameter (with dots, e.g., `patterns.EEG.montage`) and a regular expression
+for its whole value. The mappings with `match` are tried first:
+
+```yaml
+  datagrabbers:
+    - class: PatternDataGrabber
+      match:
+        datadir: .*/tueg/.*
+      display_name: TUH EEG Corpus
+      tags:
+        - EEG
+      description: Temple University Hospital EEG Corpus
+```
+
+Some markers compute several features, one for each of their outputs (e.g.,
+`ALFFParcels` computes ALFF and fALFF). Their mappings list the outputs, with
+the names that the site shows instead of the name of the marker; the output of
+a feature is the one at the end of its name (e.g.,
+`BOLD_schaefer100x7_falff`), so it works for the markers of any package:
+
+```yaml
+  markers:
+    - class: ALFFParcels
+      display_name: ALFF / fALFF
+      outputs:
+        alff: ALFF
+        falff: fALFF
+```
+
 The mappings are applied when building the site, so the changes apply to the
 features already in the registry. The components not in the mappings are
 shown with their class name.

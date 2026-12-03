@@ -27,6 +27,7 @@ from julio._utils import (
     CI_FILES,
     _apply_mappings,
     _data_info,
+    _find_mapping,
     _generate_meta_yaml,
     _public_url,
 )
@@ -188,6 +189,12 @@ def test_add_meta_from_hdf5(tmp_path: Path) -> None:
             # The matrix has the shape of the array, with the elements last
             assert stored["data"]["shape"] == [100, 100, 2]
             assert stored["data"]["dtype"] == "float32"
+        # The parameters of the datagrabber set in the YAML
+        with (f_dir / f"feature-{md5}.yaml").open("r") as stream:
+            datagrabber = dict(yaml.load(stream)["datagrabber"])
+        del datagrabber["kind"]
+        assert stored["dataset_meta"] == datagrabber
+        assert stored["dataset_meta"]["n_subjects"] == 2
 
 
 @pytest.mark.parametrize(
@@ -520,6 +527,101 @@ def test_build_mappings(tmp_path: Path) -> None:
     assert "Partly Cloudy movie watching fMRI" in page
 
 
+def test_apply_mappings_outputs() -> None:
+    """Test the names of the outputs of the markers in the mappings."""
+    mappings = {
+        "markers": [
+            {
+                "class": "ALFFParcels",
+                "display_name": "ALFF / fALFF",
+                "description": "",
+                "outputs": {"alff": "ALFF", "falff": "fALFF"},
+            }
+        ]
+    }
+    for name, output, measure in (
+        ("BOLD_schaefer_alff", "alff", "ALFF"),
+        # The longest output
+        ("BOLD_schaefer_falff", "falff", "fALFF"),
+        # Not in the outputs: the marker
+        ("BOLD_schaefer_other", None, "ALFF / fALFF"),
+        ("BOLD_schaeferalff", None, "ALFF / fALFF"),
+    ):
+        meta = {
+            "name": name,
+            "dataset": {"name": "DG"},
+            "marker": {"name": "ALFFParcels"},
+        }
+        out = _apply_mappings(meta, mappings)
+        assert out["output"] == output
+        assert out["measure"] == measure
+
+
+def test_find_mapping_match() -> None:
+    """Test the mappings that match the parameters of the components."""
+    mappings = [
+        {"class": "PatternDataGrabber", "display_name": "Any"},
+        {
+            "class": "PatternDataGrabber",
+            "match": {"datadir": ".*/tueg/.*"},
+            "display_name": "TUEG",
+        },
+        {
+            "class": "PatternDataGrabber",
+            "match": {"patterns.EEG.montage": "biosemi.*", "types.0": "EEG"},
+            "display_name": "Biosemi",
+        },
+    ]
+    for params, name in (
+        ({"datadir": "/data/tueg/edf"}, "TUEG"),
+        (
+            {"types": ["EEG"], "patterns": {"EEG": {"montage": "biosemi64"}}},
+            "Biosemi",
+        ),
+        # Not all the parameters match
+        (
+            {"types": ["BOLD"], "patterns": {"EEG": {"montage": "biosemi64"}}},
+            "Any",
+        ),
+        ({"datadir": "/data/other"}, "Any"),
+        (None, "Any"),
+    ):
+        mapping = _find_mapping(mappings, "PatternDataGrabber", params)
+        assert mapping is not None
+        assert mapping["display_name"] == name
+    assert _find_mapping(mappings, "Other", {}) is None
+    with pytest.raises(RuntimeError, match="Invalid pattern of datadir"):
+        _find_mapping(
+            [{"class": "P", "match": {"datadir": "("}}], "P", {"datadir": "x"}
+        )
+
+
+def test_apply_mappings_match() -> None:
+    """Test the datasets told apart by the parameters of the datagrabber."""
+    mappings = {
+        "datagrabbers": [
+            {
+                "class": "PatternDataGrabber",
+                "match": {"datadir": ".*/tueg/.*"},
+                "display_name": "TUEG",
+                "description": "",
+            }
+        ]
+    }
+    meta = {
+        "name": "EEG_PSD_std",
+        "dataset": {"name": "PatternDataGrabber"},
+        "dataset_meta": {"datadir": "/data/tueg/edf"},
+        "marker": {"name": "M"},
+    }
+    assert _apply_mappings(meta, mappings)["dataset"]["display_name"] == "TUEG"
+    meta["dataset_meta"] = {"datadir": "/data/other"}
+    assert (
+        _apply_mappings(meta, mappings)["dataset"]["display_name"]
+        == "PatternDataGrabber"
+    )
+
+
 def test_apply_mappings() -> None:
     """Test the mappings applied to the metadata of the features."""
     mappings = {
@@ -553,6 +655,8 @@ def test_apply_mappings() -> None:
         "description": "A marker",
     }
     assert out["tags"] == ["A", "B", "C"]
+    # A single output: the marker
+    assert out["measure"] == "Marker"
     # The metadata is not modified
     assert meta == {
         "md5": "x",

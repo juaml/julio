@@ -339,6 +339,11 @@ def _generate_meta_yaml(
     y["storage_meta"] = {
         k: v for k, v in data.items() if k not in ("data", "element")
     }
+    # The parameters set in the YAML, to tell apart the datasets read with
+    # the same datagrabber (e.g., PatternDataGrabber) in the mappings
+    y["dataset_meta"] = {
+        k: v for k, v in feature_yaml["datagrabber"].items() if k != "kind"
+    }
     y["dependencies"] = dict(meta.get("dependencies", {}))
     # The classes, to get the human-readable names from the mappings of the
     # registry when building the site
@@ -598,8 +603,80 @@ def reindex_features(ds: dl.Dataset) -> list[str]:
     return updated
 
 
-def _find_mapping(mappings: list[dict], klass: str) -> dict | None:
+def _param(params: Any, path: str) -> Any:
+    """Get a parameter by its path, e.g., ``patterns.BOLD.pattern``.
+
+    Parameters
+    ----------
+    params : Any
+        The parameters.
+    path : str
+        The path of the parameter, with its keys separated by dots.
+
+    Returns
+    -------
+    Any
+        The value, or None if there is no such parameter.
+
+    """
+    for key in path.split("."):
+        if isinstance(params, dict) and key in params:
+            params = params[key]
+        elif (
+            isinstance(params, list)
+            and key.isdigit()
+            and int(key) < len(params)
+        ):
+            params = params[int(key)]
+        else:
+            return None
+    return params
+
+
+def _matches(mapping: dict, params: dict | None) -> bool:
+    """Check whether the parameters of a component match a mapping.
+
+    Parameters
+    ----------
+    mapping : dict
+        The mapping, with the regular expressions of the parameters in
+        ``match`` (e.g., ``{"datadir": ".*/tueg/.*"}``), if any.
+    params : dict or None
+        The parameters of the component.
+
+    Returns
+    -------
+    bool
+        Whether all the parameters in ``match`` match.
+
+    Raises
+    ------
+    RuntimeError
+        If a regular expression is not valid.
+
+    """
+    for path, pattern in (mapping.get("match") or {}).items():
+        value = _param(params or {}, str(path))
+        if value is None:
+            return False
+        try:
+            if re.fullmatch(str(pattern), str(value)) is None:
+                return False
+        except re.error as err:
+            raise RuntimeError(
+                f"Invalid pattern of {path} in the mapping of "
+                f"{mapping['class']} in registry-config.yaml: {err}"
+            ) from err
+    return True
+
+
+def _find_mapping(
+    mappings: list[dict], klass: str, params: dict | None = None
+) -> dict | None:
     """Find the mapping of a pipeline component.
+
+    The mappings with ``match`` (e.g., to tell apart the datasets read with
+    a ``PatternDataGrabber``) are tried first.
 
     Parameters
     ----------
@@ -607,6 +684,8 @@ def _find_mapping(mappings: list[dict], klass: str) -> dict | None:
         The mappings of a kind of pipeline component.
     klass : str
         The class of the pipeline component.
+    params : dict or None, optional
+        The parameters of the pipeline component, to match (default None).
 
     Returns
     -------
@@ -614,8 +693,10 @@ def _find_mapping(mappings: list[dict], klass: str) -> dict | None:
         The mapping of the component, if any.
 
     """
-    for mapping in mappings:
-        if mapping["class"] == klass:
+    candidates = [m for m in mappings if m["class"] == klass]
+    candidates.sort(key=lambda m: not m.get("match"))
+    for mapping in candidates:
+        if _matches(mapping, params):
             return mapping
     return None
 
@@ -635,20 +716,45 @@ def _apply_mappings(meta: dict, mappings: dict) -> dict:
     Returns
     -------
     dict
-        Feature meta YAML with the names, descriptions and tags.
+        Feature meta YAML with the names, descriptions and tags, and the
+        output of the marker (``output``, from the ``outputs`` of its
+        mappings) and what it measures (``measure``).
 
     """
     out = dict(meta)
     tags = []
     for key, kind in (("dataset", "datagrabbers"), ("marker", "markers")):
         info = dict(meta[key])
-        mapping = _find_mapping(mappings.get(kind) or [], info["name"])
+        mapping = _find_mapping(
+            mappings.get(kind) or [], info["name"], meta.get(f"{key}_meta")
+        )
         if mapping is None:
             mapping = {"display_name": info["name"], "description": ""}
         info["display_name"] = mapping["display_name"]
         info["description"] = mapping["description"]
         tags.extend(mapping.get("tags") or [])
         out[key] = info
+    # What the feature measures: for the markers with several outputs (e.g.,
+    # ALFF and fALFF), the output at the end of the name of the feature, or
+    # the marker
+    outputs = (
+        _find_mapping(
+            mappings.get("markers") or [],
+            meta["marker"]["name"],
+            meta.get("marker_meta"),
+        )
+        or {}
+    ).get("outputs") or {}
+    # The longest, e.g., falff and not alff
+    out["output"] = next(
+        (
+            o
+            for o in sorted(outputs, key=len, reverse=True)
+            if str(meta.get("name", "")).endswith(f"_{o}")
+        ),
+        None,
+    )
+    out["measure"] = outputs.get(out["output"], out["marker"]["display_name"])
     out["tags"] = sorted(set(tags))
     return out
 
