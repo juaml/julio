@@ -304,6 +304,30 @@ def _data_info(data: "np.ndarray | list[np.ndarray]") -> dict[str, Any]:
     }
 
 
+def _to_python(value: Any) -> Any:
+    """Convert NumPy values to plain Python values, in lists and dicts too.
+
+    Parameters
+    ----------
+    value : Any
+        The value to convert.
+
+    Returns
+    -------
+    Any
+        The value, with NumPy scalars and arrays as Python scalars and lists.
+
+    """
+    if isinstance(value, dict):
+        return {k: _to_python(v) for k, v in value.items()}
+    if isinstance(value, list | tuple):
+        return [_to_python(v) for v in value]
+    # NumPy scalars and arrays
+    if hasattr(value, "tolist") and hasattr(value, "dtype"):
+        return _to_python(value.tolist())
+    return value
+
+
 def _generate_meta_yaml(
     feature_md5: str,
     meta: dict,
@@ -345,8 +369,12 @@ def _generate_meta_yaml(
     y["marker_meta"] = {
         k: v for k, v in marker.items() if k not in ("kind", "name")
     }
+    # As plain Python values, to write them in YAML (e.g., the column headers
+    # of the features on coordinates are NumPy integers)
     y["storage_meta"] = {
-        k: v for k, v in data.items() if k not in ("data", "element")
+        k: _to_python(v)
+        for k, v in data.items()
+        if k not in ("data", "element")
     }
     # The parameters set in the YAML, to tell apart the datasets read with
     # the same datagrabber (e.g., PatternDataGrabber) in the mappings
