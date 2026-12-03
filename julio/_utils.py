@@ -3,8 +3,12 @@
 # Authors: Synchon Mandal <s.mandal@fz-juelich.de>
 # License: AGPL
 
+import datetime as dt
+import glob
 import pathlib
 import re
+import shutil
+from importlib.metadata import version
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -12,6 +16,7 @@ import click
 import datalad.api as dl
 import structlog
 from h5io import write_hdf5
+from jinja2 import Environment, PackageLoader, select_autoescape
 from junifer.api import generate_yaml, parse_yaml
 from junifer.storage import HDF5FeatureStorage
 from junifer.utils import yaml
@@ -409,3 +414,175 @@ def process_features(
         )
     log.debug("Processed features", added=len(added))
     return ds
+
+
+def _find_mapping(mappings: list[dict], klass: str) -> dict | None:
+    """Find the mapping of a pipeline component.
+
+    Parameters
+    ----------
+    mappings : list of dict
+        The mappings of a kind of pipeline component.
+    klass : str
+        The class of the pipeline component.
+
+    Returns
+    -------
+    dict or None
+        The mapping of the component, if any.
+
+    """
+    for mapping in mappings:
+        if mapping["class"] == klass:
+            return mapping
+    return None
+
+
+def _apply_mappings(meta: dict, mappings: dict) -> dict:
+    """Add the human-readable names and tags to a feature meta YAML.
+
+    The components that are not in the mappings keep their class name.
+
+    Parameters
+    ----------
+    meta : dict
+        Feature meta YAML.
+    mappings : dict
+        Registry mappings as dictionary.
+
+    Returns
+    -------
+    dict
+        Feature meta YAML with the names, descriptions and tags.
+
+    """
+    out = dict(meta)
+    tags = []
+    for key, kind in (("dataset", "datagrabbers"), ("marker", "markers")):
+        info = dict(meta[key])
+        mapping = _find_mapping(mappings.get(kind) or [], info["name"])
+        if mapping is None:
+            mapping = {"display_name": info["name"], "description": ""}
+        info["display_name"] = mapping["display_name"]
+        info["description"] = mapping["description"]
+        tags.extend(mapping.get("tags") or [])
+        out[key] = info
+    out["tags"] = sorted(set(tags))
+    return out
+
+
+JINJA_ENV = Environment(
+    loader=PackageLoader("julio", package_path=""),
+    autoescape=select_autoescape(),
+)
+
+
+def _added_on(ds: dl.Dataset) -> dict[str, str]:
+    """Get when the features were added to the registry, from git.
+
+    Parameters
+    ----------
+    ds : dl.Dataset
+        Dataset of the registry.
+
+    Returns
+    -------
+    dict
+        When each feature was added (MD5 -> date in UTC), for the features
+        that are committed.
+
+    """
+    out = {}
+    added = None
+    # The newest commits first, with the files they added
+    for line in ds.repo.call_git(
+        [
+            "log",
+            "--diff-filter=A",
+            "--format=@%at",
+            "--name-only",
+            "--",
+            "features",
+        ]
+    ).splitlines():
+        if line.startswith("@"):
+            added = dt.datetime.fromtimestamp(int(line[1:]), tz=dt.UTC)
+        elif line.endswith("-meta.yaml") and added is not None:
+            md5 = (
+                Path(line)
+                .name.removeprefix("feature-")
+                .removesuffix("-meta.yaml")
+            )
+            out.setdefault(md5, added.strftime("%Y-%m-%d %H:%M:%S"))
+    return out
+
+
+def build_site(output: Path, ds: dl.Dataset) -> None:
+    """Build the static site.
+
+    Parameters
+    ----------
+    output : Path
+        Path to the output directory.
+    ds : dl.Dataset
+        Dataset of the site.
+
+    """
+    log = logger.bind(
+        cmd="build_site",
+        registry=str(ds.pathobj.resolve()),
+        output=str(output.resolve()),
+    )
+    log.debug("Building static site")
+    feature_dir = ds.pathobj / "features"
+    # The current mappings of the registry
+    with (ds.pathobj / "registry-config.yaml").open("r") as stream:
+        mappings = yaml.load(stream)["mappings"]
+    # Gather available meta files
+    fs = []
+    for f in sorted(glob.iglob(str((feature_dir / "*-meta.yaml").resolve()))):
+        with Path(f).open("r") as stream:
+            fs.append(_apply_mappings(yaml.load(stream), mappings))
+    added_on = _added_on(ds)
+    for f in fs:
+        f["added_on"] = added_on.get(f["md5"], "")
+    # Load templates
+    tem_idx = JINJA_ENV.get_template("index.html")
+    tem_feature = JINJA_ENV.get_template("feature.html")
+    # The URL to clone the registry: the one of origin, if any
+    clone_url = None
+    for s in dl.siblings(dataset=ds, result_renderer="disabled"):
+        if s["name"] == "origin":
+            clone_url = s["url"]
+            break
+    if clone_url is None:
+        log.warning(
+            "Registry has no `origin` sibling, using its local path to clone "
+            "it in the download instructions"
+        )
+        clone_url = str(ds.pathobj.resolve())
+    julio_version = version("julio")
+    # Write HTML files
+    output.mkdir(parents=True, exist_ok=True)
+    (output / "index.html").write_text(
+        tem_idx.render(features=fs, version=julio_version),
+    )
+    for f in fs:
+        md5 = f["md5"]
+        # As written by generate_yaml, with the comments
+        feature_yaml = (feature_dir / f"feature-{md5}.yaml").read_text()
+        tem_render = tem_feature.render(
+            feature=f,
+            yaml=feature_yaml,
+            version=julio_version,
+            dataset=clone_url,
+        )
+        (output / f"{md5}.html").write_text(tem_render)
+    # Copy JS
+    shutil.copy(Path(__file__).parent / "index.js", output / "index.js")
+    shutil.copy(Path(__file__).parent / "feature.js", output / "feature.js")
+    # Copy CSS
+    shutil.copy(Path(__file__).parent / "julio.css", output / "julio.css")
+    # Copy assets
+    shutil.copy(Path(__file__).parent / "logo.png", output / "logo.png")
+    log.debug("Built static site")
