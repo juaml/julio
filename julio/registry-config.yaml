@@ -1,3 +1,61 @@
+# The title and description of the registry, shown in its site
+registry:
+  title: Feature registry
+  description: Features computed with junifer
+
+# The families of the values of the parameters of the markers (e.g., of the
+# parcellations), to filter the features by family and by variant (e.g., the
+# number of ROIs of Schaefer). The pattern is a regular expression for the
+# whole value, with one group for each of the variants.
+families:
+
+  parcellation:
+
+    - family: Schaefer
+      pattern: Schaefer(\d+)x(\d+)
+      variants: [ROIs, Networks]
+
+    - family: Tian
+      pattern: TianxS(\d+)x(\d+)Tx(.+)
+      variants: [Scale, Field strength (T), Space]
+
+    - family: Yan
+      pattern: Yan(\d+)x(.+)
+      variants: [ROIs, Networks]
+
+    - family: Shen
+      pattern: Shen_(\d+)_(\d+)
+      variants: [Year, ROIs]
+
+    - family: Brainnetome
+      pattern: Brainnetome_thr(\d+)
+      variants: [Threshold]
+
+    - family: AICHA
+      pattern: AICHA_(.+)
+      variants: [Version]
+
+    - family: Julich-Brain
+      pattern: Julich-Brain_(.+)
+      variants: [Version]
+
+    - family: SUIT
+      pattern: SUITx(.+)
+      variants: [Space]
+
+  maps:
+
+    - family: Smith
+      pattern: Smith_(.+)_(\d+)
+      variants: [Type, Components]
+
+# The human-readable names, descriptions and tags of the datagrabbers and the
+# markers. The markers with several outputs (e.g., ALFF and fALFF) list them
+# in `outputs`, with their names: the output of a feature is the one at the
+# end of its name (e.g., BOLD_schaefer100x7_falff).
+# A mapping can also `match` the parameters of the component (e.g., the
+# `datadir` of a PatternDataGrabber), to tell apart the datasets read with the
+# same datagrabber.
 mappings:
 
   datagrabbers:
@@ -133,6 +191,9 @@ mappings:
         - ALFF/fALFF
         - Parcellation
       description: Amplitude of low-frequency fluctuations (ALFF) and fractional ALFF (fALFF) computed on parcellations
+      outputs:
+        alff: ALFF
+        falff: fALFF
 
     - class: ALFFSpheres
       display_name: ALFF / fALFF
@@ -141,6 +202,9 @@ mappings:
         - ALFF/fALFF
         - Coordinates
       description: Amplitude of low-frequency fluctuations (ALFF) and fractional ALFF (fALFF) computed on coordinates
+      outputs:
+        alff: ALFF
+        falff: fALFF
 
     - class: ALFFMaps
       display_name: ALFF / fALFF
@@ -149,6 +213,9 @@ mappings:
         - ALFF/fALFF
         - Maps
       description: Amplitude of low-frequency fluctuations (ALFF) and fractional ALFF (fALFF) computed on maps
+      outputs:
+        alff: ALFF
+        falff: fALFF
 
     - class: ReHoParcels
       display_name: Regional Homogeneity
@@ -291,3 +358,8 @@ mappings:
         - sMRI
         - BrainPrint
       description: Computed BrainPrint measure from FreeSurfer-derived surface data
+      outputs:
+        areas: BrainPrint areas
+        distances: BrainPrint distances
+        eigenvalues: BrainPrint eigenvalues
+        volumes: BrainPrint volumes

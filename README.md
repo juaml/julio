@@ -86,7 +86,33 @@ julio build --registry my-registry --output site
 ```
 
 The download instructions of the site clone the registry from its `origin`
-sibling (e.g., the one added by `publish`).
+sibling (e.g., the one added by `publish`). The site has no external
+dependencies: it can be served from any static host, or opened from the
+files. Its title and description are set in `registry-config.yaml`:
+
+```yaml
+registry:
+  title: My lab's features
+  description: Features computed with junifer by my lab
+```
+
+A registry can include other registries as DataLad subdatasets, e.g., to
+browse the features of a group whose registries are kept in different storages,
+each with its own access rules. Its site shows the features of all of them, and
+the download instructions of each feature clone the registry that has it:
+
+```
+datalad clone -d group-registry <url-of-a-registry> group-registry/aomic
+```
+
+`build` installs the nested registries without their data (only git), and skips
+the ones that it cannot install (e.g., without access). Their mappings are used
+for the classes that the registry that includes them does not map. To update
+them to the latest version of the registries (and save it):
+
+```
+datalad update -r --how merge --dataset group-registry
+```
 
 The `-meta.yaml` files are a cache of the HDF5 files, so that the site is
 built without them. After updating julio, `build` warns if they were
@@ -117,6 +143,63 @@ mappings:
     - ...
 ```
 
+The mappings are found by the class of the component. To tell apart the
+datasets read with the same datagrabber (e.g., `PatternDataGrabber`), a mapping
+can also `match` its parameters, as set in the junifer YAML: the path of each
+parameter (with dots, e.g., `patterns.EEG.montage`) and a regular expression
+for its whole value. The mappings with `match` are tried first:
+
+```yaml
+  datagrabbers:
+    - class: PatternDataGrabber
+      match:
+        datadir: .*/tueg/.*
+      display_name: TUH EEG Corpus
+      tags:
+        - EEG
+      description: Temple University Hospital EEG Corpus
+```
+
+Some markers compute several features, one for each of their outputs (e.g.,
+`ALFFParcels` computes ALFF and fALFF). Their mappings list the outputs, with
+the names that the site shows instead of the name of the marker; the output of
+a feature is the one at the end of its name (e.g.,
+`BOLD_schaefer100x7_falff`), so it works for the markers of any package:
+
+```yaml
+  markers:
+    - class: ALFFParcels
+      display_name: ALFF / fALFF
+      outputs:
+        alff: ALFF
+        falff: fALFF
+```
+
 The mappings are applied when building the site, so the changes apply to the
 features already in the registry. The components not in the mappings are
 shown with their class name.
+
+## Families
+
+The index of the site filters the features by dataset, marker and the
+parameters of the markers. Some values of a parameter are variants of a family,
+e.g., the parcellations `Schaefer100x7` to `Schaefer1000x17`: the `families`
+in `registry-config.yaml` filter them by family (Schaefer) and by each variant
+(ROIs and networks) instead. `create` writes the families of the parcellations
+and maps of junifer, and they can be edited, e.g., to add the parcellations of
+your lab:
+
+```yaml
+families:
+  parcellation:         # the parameter of the markers
+    - family: Schaefer
+      pattern: Schaefer(\d+)x(\d+)
+      variants: [ROIs, Networks]
+    - family: MyAtlas
+      pattern: MyAtlas_(\d+)mm
+      variants: [Resolution (mm)]
+```
+
+The pattern is a regular expression for the whole value, with one group for
+each variant. The values not in a family are their own family. Like the
+mappings, the families are applied when building the site.

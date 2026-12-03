@@ -25,9 +25,11 @@ from jinja2 import (
     PackageLoader,
     select_autoescape,
 )
+from jinja2.utils import htmlsafe_json_dumps
 from junifer.api import generate_yaml, parse_yaml
 from junifer.storage import HDF5FeatureStorage
 from junifer.utils import yaml
+from markupsafe import Markup, escape
 from tqdm import tqdm
 
 
@@ -339,6 +341,11 @@ def _generate_meta_yaml(
     y["storage_meta"] = {
         k: v for k, v in data.items() if k not in ("data", "element")
     }
+    # The parameters set in the YAML, to tell apart the datasets read with
+    # the same datagrabber (e.g., PatternDataGrabber) in the mappings
+    y["dataset_meta"] = {
+        k: v for k, v in feature_yaml["datagrabber"].items() if k != "kind"
+    }
     y["dependencies"] = dict(meta.get("dependencies", {}))
     # The classes, to get the human-readable names from the mappings of the
     # registry when building the site
@@ -598,8 +605,80 @@ def reindex_features(ds: dl.Dataset) -> list[str]:
     return updated
 
 
-def _find_mapping(mappings: list[dict], klass: str) -> dict | None:
+def _param(params: Any, path: str) -> Any:
+    """Get a parameter by its path, e.g., ``patterns.BOLD.pattern``.
+
+    Parameters
+    ----------
+    params : Any
+        The parameters.
+    path : str
+        The path of the parameter, with its keys separated by dots.
+
+    Returns
+    -------
+    Any
+        The value, or None if there is no such parameter.
+
+    """
+    for key in path.split("."):
+        if isinstance(params, dict) and key in params:
+            params = params[key]
+        elif (
+            isinstance(params, list)
+            and key.isdigit()
+            and int(key) < len(params)
+        ):
+            params = params[int(key)]
+        else:
+            return None
+    return params
+
+
+def _matches(mapping: dict, params: dict | None) -> bool:
+    """Check whether the parameters of a component match a mapping.
+
+    Parameters
+    ----------
+    mapping : dict
+        The mapping, with the regular expressions of the parameters in
+        ``match`` (e.g., ``{"datadir": ".*/tueg/.*"}``), if any.
+    params : dict or None
+        The parameters of the component.
+
+    Returns
+    -------
+    bool
+        Whether all the parameters in ``match`` match.
+
+    Raises
+    ------
+    RuntimeError
+        If a regular expression is not valid.
+
+    """
+    for path, pattern in (mapping.get("match") or {}).items():
+        value = _param(params or {}, str(path))
+        if value is None:
+            return False
+        try:
+            if re.fullmatch(str(pattern), str(value)) is None:
+                return False
+        except re.error as err:
+            raise RuntimeError(
+                f"Invalid pattern of {path} in the mapping of "
+                f"{mapping['class']} in registry-config.yaml: {err}"
+            ) from err
+    return True
+
+
+def _find_mapping(
+    mappings: list[dict], klass: str, params: dict | None = None
+) -> dict | None:
     """Find the mapping of a pipeline component.
+
+    The mappings with ``match`` (e.g., to tell apart the datasets read with
+    a ``PatternDataGrabber``) are tried first.
 
     Parameters
     ----------
@@ -607,6 +686,8 @@ def _find_mapping(mappings: list[dict], klass: str) -> dict | None:
         The mappings of a kind of pipeline component.
     klass : str
         The class of the pipeline component.
+    params : dict or None, optional
+        The parameters of the pipeline component, to match (default None).
 
     Returns
     -------
@@ -614,8 +695,10 @@ def _find_mapping(mappings: list[dict], klass: str) -> dict | None:
         The mapping of the component, if any.
 
     """
-    for mapping in mappings:
-        if mapping["class"] == klass:
+    candidates = [m for m in mappings if m["class"] == klass]
+    candidates.sort(key=lambda m: not m.get("match"))
+    for mapping in candidates:
+        if _matches(mapping, params):
             return mapping
     return None
 
@@ -635,20 +718,45 @@ def _apply_mappings(meta: dict, mappings: dict) -> dict:
     Returns
     -------
     dict
-        Feature meta YAML with the names, descriptions and tags.
+        Feature meta YAML with the names, descriptions and tags, and the
+        output of the marker (``output``, from the ``outputs`` of its
+        mappings) and what it measures (``measure``).
 
     """
     out = dict(meta)
     tags = []
     for key, kind in (("dataset", "datagrabbers"), ("marker", "markers")):
         info = dict(meta[key])
-        mapping = _find_mapping(mappings.get(kind) or [], info["name"])
+        mapping = _find_mapping(
+            mappings.get(kind) or [], info["name"], meta.get(f"{key}_meta")
+        )
         if mapping is None:
             mapping = {"display_name": info["name"], "description": ""}
         info["display_name"] = mapping["display_name"]
         info["description"] = mapping["description"]
         tags.extend(mapping.get("tags") or [])
         out[key] = info
+    # What the feature measures: for the markers with several outputs (e.g.,
+    # ALFF and fALFF), the output at the end of the name of the feature, or
+    # the marker
+    outputs = (
+        _find_mapping(
+            mappings.get("markers") or [],
+            meta["marker"]["name"],
+            meta.get("marker_meta"),
+        )
+        or {}
+    ).get("outputs") or {}
+    # The longest, e.g., falff and not alff
+    out["output"] = next(
+        (
+            o
+            for o in sorted(outputs, key=len, reverse=True)
+            if str(meta.get("name", "")).endswith(f"_{o}")
+        ),
+        None,
+    )
+    out["measure"] = outputs.get(out["output"], out["marker"]["display_name"])
     out["tags"] = sorted(set(tags))
     return out
 
@@ -658,6 +766,15 @@ JINJA_ENV = Environment(
     autoescape=select_autoescape(),
     # Missing fields (e.g., in outdated meta YAMLs) are shown empty
     undefined=ChainableUndefined,
+)
+# Let long names (e.g., BOLD_schaefer100x7_functional_connectivity) wrap
+# after the underscores
+JINJA_ENV.filters["wbr"] = lambda text: escape(str(text)).replace(
+    "_", Markup("_<wbr>")
+)
+# The values of the filters of each feature, for the index
+JINJA_ENV.filters["facets_json"] = lambda fs: htmlsafe_json_dumps(
+    {f["md5"]: f["facets"] for f in fs}
 )
 
 
@@ -724,6 +841,483 @@ def _public_url(url: str) -> str:
     return urlunsplit(parts._replace(netloc=netloc))
 
 
+def _download_size(path: Path) -> int | None:
+    """Get the size of a feature file, without its content.
+
+    Parameters
+    ----------
+    path : Path
+        Path to the HDF5 file of the feature.
+
+    Returns
+    -------
+    int or None
+        The size in bytes, from the git-annex key or from the file, or None
+        if unknown.
+
+    """
+    if path.is_symlink():
+        # E.g., MD5E-s3923397372--ba45aa19f723b81463f367b8dcbbe372.hdf5
+        match = re.search(r"-s(\d+)--", Path(path.readlink()).name)
+        if match is not None:
+            return int(match.group(1))
+    if path.is_file():
+        return path.stat().st_size
+    return None
+
+
+def _natural_key(text: str) -> list:
+    """Get a key to sort the numbers in text by value.
+
+    E.g., Schaefer200x7 before Schaefer1000x7.
+
+    Parameters
+    ----------
+    text : str
+        The text.
+
+    Returns
+    -------
+    list
+        The key to sort by.
+
+    """
+    return [
+        (0, int(part), "") if part.isdigit() else (1, 0, part.lower())
+        for part in re.split(r"(\d+)", text)
+        if part
+    ]
+
+
+def _flatten(params: dict, prefix: str = "") -> dict[str, Any]:
+    """Flatten nested parameters, e.g., ``estimator.method``.
+
+    Parameters
+    ----------
+    params : dict
+        The parameters.
+    prefix : str, optional
+        The path of the parameters (default "").
+
+    Returns
+    -------
+    dict
+        The parameters that are not dictionaries, by their path.
+
+    """
+    out = {}
+    for key, value in params.items():
+        path = f"{prefix}{key}"
+        if isinstance(value, dict) and value:
+            out.update(_flatten(value, f"{path}."))
+        else:
+            out[path] = value
+    return out
+
+
+def _facet_values(value: Any) -> list[str] | None:
+    """Get the values of a parameter to filter the features by.
+
+    Parameters
+    ----------
+    value : Any
+        The value of the parameter of the marker.
+
+    Returns
+    -------
+    list of str or None
+        The values, or None if the parameter can't be used as a filter (e.g.,
+        a dictionary).
+
+    """
+    if isinstance(value, (str, int, float, bool)):
+        return [str(value)]
+    if isinstance(value, list) and all(
+        isinstance(v, (str, int, float, bool)) for v in value
+    ):
+        return [str(v) for v in value]
+    return None
+
+
+def _parse_families(families: dict | None) -> dict[str, list[dict]]:
+    """Parse the families of the registry configuration.
+
+    Parameters
+    ----------
+    families : dict or None
+        The ``families`` of the registry configuration: for each parameter
+        of the markers, its families, with their name (``family``), the
+        regular expression of their values (``pattern``) and the names of
+        its groups (``variants``).
+
+    Returns
+    -------
+    dict
+        For each parameter, the families with their pattern compiled.
+
+    Raises
+    ------
+    RuntimeError
+        If a family is not valid.
+
+    """
+    out = {}
+    for param, param_families in (families or {}).items():
+        out[param] = []
+        for family in param_families or []:
+            name = family.get("family")
+            try:
+                pattern = re.compile(family["pattern"])
+            except (KeyError, TypeError, re.error) as err:
+                raise RuntimeError(
+                    f"Invalid pattern of the family {name} of {param} in "
+                    f"registry-config.yaml: {err}"
+                ) from err
+            variants = list(family.get("variants") or [])
+            if name is None or len(variants) != pattern.groups:
+                raise RuntimeError(
+                    f"The family {name} of {param} in registry-config.yaml "
+                    "needs a name (family) and one variant for each group of "
+                    f"its pattern ({pattern.groups})"
+                )
+            out[param].append(
+                {"family": str(name), "pattern": pattern, "variants": variants}
+            )
+    return out
+
+
+def _family_facets(
+    key: str,
+    values: list[str],
+    families: list[dict],
+    filters: dict[str, dict],
+    facets: dict[str, list[str]],
+) -> None:
+    """Get the families and variants of the values of a parameter.
+
+    Parameters
+    ----------
+    key : str
+        The name of the parameter (e.g., parcellation).
+    values : list of str
+        The values of the parameter of a feature.
+    families : list of dict
+        The families of the parameter, as parsed by ``_parse_families``.
+    filters : dict
+        The filters of the site, where the ones of the variants are added.
+    facets : dict
+        The values of the filters of the feature, where the families and
+        the variants are added.
+
+    """
+    parent = f"family-{key}"
+    for v in values:
+        found = next(
+            (
+                (i, family, match)
+                for i, family in enumerate(families)
+                if (match := family["pattern"].fullmatch(v)) is not None
+            ),
+            None,
+        )
+        if found is None:
+            # Not in a family: its own family
+            facets.setdefault(parent, []).append(v)
+            continue
+        i, family, match = found
+        facets.setdefault(parent, []).append(family["family"])
+        for j, (variant, group) in enumerate(
+            zip(family["variants"], match.groups(), strict=True)
+        ):
+            if group is None:
+                continue
+            vkey = f"variant-{key}-{i}-{j}"
+            filters.setdefault(
+                vkey,
+                {
+                    "label": f"{family['family']} {variant}",
+                    "family": family["family"],
+                    "parent": parent,
+                },
+            )
+            facets.setdefault(vkey, []).append(group)
+
+
+def _feature_facets(
+    f: dict, families: dict[str, list[dict]], filters: dict[str, dict]
+) -> dict[str, list[str]]:
+    """Get the values of the filters of a feature.
+
+    Parameters
+    ----------
+    f : dict
+        The meta YAML of the feature, with the mappings applied.
+    families : dict
+        The families of the parameters, as parsed by ``_parse_families``.
+    filters : dict
+        The filters of the site, where the ones of the feature are added.
+
+    Returns
+    -------
+    dict
+        The values of each filter.
+
+    """
+    facets: dict[str, list[str]] = {
+        "dataset": [f["dataset"]["display_name"]],
+        "marker": [f["measure"]],
+        "tags": list(f["tags"]),
+    }
+    for key, value in _flatten(f.get("marker_meta") or {}).items():
+        values = _facet_values(value)
+        if values is None:
+            continue
+        label = " \u203a ".join(
+            k.replace("_", " ").capitalize() for k in key.split(".")
+        )
+        if key in families:
+            filters.setdefault(f"family-{key}", {"label": label})
+            _family_facets(key, values, families[key], filters, facets)
+        else:
+            filters.setdefault(f"param-{key}", {"label": label})
+            facets[f"param-{key}"] = values
+    return facets
+
+
+def _site_facets(
+    fs: list[dict], families: dict[str, list[dict]] | None = None
+) -> list[dict]:
+    """Get the filters of the index of the site.
+
+    The features are filtered by dataset, marker and tags, and by the
+    parameters of the markers that take different values. The parameters
+    with families (e.g., parcellations) are filtered by family and by each
+    variant of the family instead.
+
+    Parameters
+    ----------
+    fs : list of dict
+        The meta YAMLs of the features, with the mappings applied. The
+        ``facets`` of each feature are set: the values of each filter.
+    families : dict or None, optional
+        The families of the parameters, as parsed by ``_parse_families``
+        (default None).
+
+    Returns
+    -------
+    list of dict
+        The filters: their ``key``, ``label`` and ``values`` (the value and
+        the number of features with it), sorted. The filters of the
+        variants have the ``family`` and the key of the filter of the
+        families (``parent``).
+
+    """
+    families = families or {}
+    # The filters, in order
+    filters: dict[str, dict] = {
+        "dataset": {"label": "Dataset"},
+        "marker": {"label": "Marker"},
+        "tags": {"label": "Tags"},
+    }
+    for f in fs:
+        f["facets"] = _feature_facets(f, families, filters)
+    # The variants after the filter of their families, in the order of the
+    # families in the configuration
+    keys = list(filters)
+    order = sorted(
+        keys,
+        key=lambda k: (
+            keys.index(filters[k].get("parent", k)),
+            k.startswith("variant-"),
+            [int(x) for x in k.split("-")[-2:]]
+            if k.startswith("variant-")
+            else [],
+        ),
+    )
+    out = []
+    for key in order:
+        counts: dict[str, int] = {}
+        for f in fs:
+            for value in dict.fromkeys(f["facets"].get(key, [])):
+                counts[value] = counts.get(value, 0) + 1
+        # Only the filters that tell the features apart, and not the
+        # parameters that only some markers have, with a single value
+        if all(n == len(fs) for n in counts.values()) or (
+            key.startswith("param-") and len(counts) < 2
+        ):
+            continue
+        out.append(
+            {
+                "key": key,
+                **filters[key],
+                "values": sorted(
+                    counts.items(), key=lambda x: _natural_key(x[0])
+                ),
+            }
+        )
+    # E.g., all the features have Schaefer and Tian: the variants are not
+    # under the filter of the families
+    shown = {f["key"] for f in out}
+    for f in out:
+        if f.get("parent") not in shown:
+            f.pop("parent", None)
+            f.pop("family", None)
+    return out
+
+
+def _set_summaries(fs: list[dict], facets: list[dict]) -> None:
+    """Set the summary of the parameters of the features, for the index.
+
+    The parameters that tell the features apart: the ones that are filters.
+
+    Parameters
+    ----------
+    fs : list of dict
+        The meta YAMLs of the features. Their ``summary`` is set: the label
+        and the value of each parameter.
+    facets : list of dict
+        The filters of the site, as returned by ``_site_facets``.
+
+    """
+    paths = []
+    for facet in facets:
+        key = facet["key"]
+        if key.startswith(("param-", "family-")):
+            path = key.split("-", 1)[1]
+        elif key.startswith("variant-"):
+            path = key.removeprefix("variant-").rsplit("-", 2)[0]
+        else:
+            continue
+        if path not in paths:
+            paths.append(path)
+    for f in fs:
+        params = _flatten(f.get("marker_meta") or {})
+        f["summary"] = []
+        for path in paths:
+            if path not in params:
+                continue
+            value = params[path]
+            if isinstance(value, list):
+                value = ", ".join(map(str, value))
+            label = " \u203a ".join(
+                k.replace("_", " ").capitalize() for k in path.split(".")
+            )
+            f["summary"].append((label, str(value)))
+
+
+def _merge_mappings(parent: dict, child: dict) -> dict:
+    """Merge the mappings of a nested registry into the ones of its parent.
+
+    The mappings of the parent win: the ones of the child are only used for
+    the classes that the parent does not map.
+
+    Parameters
+    ----------
+    parent : dict
+        Mappings of the parent registry.
+    child : dict
+        Mappings of the nested registry.
+
+    Returns
+    -------
+    dict
+        The merged mappings.
+
+    """
+    out = {}
+    for kind in {**parent, **child}:
+        mapped = parent.get(kind) or []
+        classes = {m["class"] for m in mapped}
+        out[kind] = mapped + [
+            m for m in child.get(kind) or [] if m["class"] not in classes
+        ]
+    return out
+
+
+def _find_registries(
+    ds: dl.Dataset, mappings: dict, log: Any
+) -> list[tuple[dl.Dataset, dict]]:
+    """Find a registry and the registries nested in it (its subdatasets).
+
+    The subdatasets are installed without their data (only git). The ones
+    that cannot be installed (e.g., without access) are skipped.
+
+    Parameters
+    ----------
+    ds : dl.Dataset
+        Dataset of the registry.
+    mappings : dict
+        Mappings of the registries it is nested in, which win over its own.
+    log : Any
+        Logger.
+
+    Returns
+    -------
+    list of tuple
+        The registries, with the mappings to apply to their features.
+
+    """
+    with (ds.pathobj / "registry-config.yaml").open("r") as stream:
+        config = yaml.load(stream)
+    mappings = _merge_mappings(mappings, config.get("mappings") or {})
+    out = [(ds, mappings)]
+    for sub in dl.subdatasets(
+        dataset=ds,
+        state="any",
+        on_failure="ignore",
+        result_renderer="disabled",
+    ):
+        if sub.get("status") != "ok":
+            continue
+        if sub.get("state") == "absent":
+            try:
+                dl.get(
+                    path=sub["path"],
+                    dataset=ds,
+                    get_data=False,
+                    on_failure="stop",
+                    result_renderer="disabled",
+                )
+            except IncompleteResultsError as e:
+                log.warning(
+                    f"Skipping the subdataset at {sub['path']}: it could not "
+                    "be installed",
+                    error=str(e),
+                )
+                continue
+        subds = dl.Dataset(sub["path"])
+        if is_julio_registry(subds):
+            out.extend(_find_registries(subds, mappings, log))
+    return out
+
+
+def _clone_url(ds: dl.Dataset, log: Any) -> str:
+    """Get the URL to clone a registry: the one of origin, if any.
+
+    Parameters
+    ----------
+    ds : dl.Dataset
+        Dataset of the registry.
+    log : Any
+        Logger.
+
+    Returns
+    -------
+    str
+        The URL of origin, or the local path of the registry.
+
+    """
+    for s in dl.siblings(dataset=ds, result_renderer="disabled"):
+        if s["name"] == "origin":
+            return _public_url(s["url"])
+    log.warning(
+        "Registry has no `origin` sibling, using its local path to clone "
+        "it in the download instructions",
+        path=str(ds.pathobj),
+    )
+    return str(ds.pathobj.resolve())
+
+
 def build_site(output: Path, ds: dl.Dataset) -> None:
     """Build the static site.
 
@@ -741,15 +1335,42 @@ def build_site(output: Path, ds: dl.Dataset) -> None:
         output=str(output.resolve()),
     )
     log.debug("Building static site")
-    feature_dir = ds.pathobj / "features"
-    # The current mappings of the registry
+    # The current configuration of the registry
     with (ds.pathobj / "registry-config.yaml").open("r") as stream:
-        mappings = yaml.load(stream)["mappings"]
-    # Gather available meta files
+        config = yaml.load(stream)
+    # Registries created with older versions of julio have no title
+    registry = {
+        "title": "Feature registry",
+        "description": "",
+        **(config.get("registry") or {}),
+    }
+    # Gather available meta files, of the registry and the nested ones
     fs = []
-    for f in sorted(glob.iglob(str((feature_dir / "*-meta.yaml").resolve()))):
-        with Path(f).open("r") as stream:
-            fs.append(_apply_mappings(yaml.load(stream), mappings))
+    # MD5 -> where the files of the feature are, and the URL to clone them
+    sources = {}
+    for reg, mappings in _find_registries(ds, {}, log):
+        feature_dir = reg.pathobj / "features"
+        clone_url = _clone_url(reg, log)
+        added_on = _added_on(reg)
+        for f in sorted(
+            glob.iglob(str((feature_dir / "*-meta.yaml").resolve()))
+        ):
+            with Path(f).open("r") as stream:
+                meta = _apply_mappings(yaml.load(stream), mappings)
+            md5 = meta["md5"]
+            if md5 in sources:
+                log.warning(
+                    f"Feature {md5} is in several registries, showing the "
+                    f"one in {sources[md5][0].parent}",
+                    path=str(reg.pathobj),
+                )
+                continue
+            sources[md5] = (feature_dir, clone_url)
+            meta["added_on"] = added_on.get(md5, "")
+            meta["download_size"] = _download_size(
+                feature_dir / f"feature-{md5}.hdf5"
+            )
+            fs.append(meta)
     outdated = [f["md5"] for f in fs if f.get("meta_version") != META_VERSION]
     if outdated:
         log.warning(
@@ -757,46 +1378,38 @@ def build_site(output: Path, ds: dl.Dataset) -> None:
             "julio and might not be shown correctly: run `julio reindex`",
             features=outdated,
         )
-    added_on = _added_on(ds)
-    for f in fs:
-        f["added_on"] = added_on.get(f["md5"], "")
+    facets = _site_facets(fs, _parse_families(config.get("families")))
+    _set_summaries(fs, facets)
+    # E.g., schaefer200x7 before schaefer1000x7
+    fs.sort(key=lambda f: _natural_key(str(f.get("name", ""))))
     # Load templates
     tem_idx = JINJA_ENV.get_template("index.html")
     tem_feature = JINJA_ENV.get_template("feature.html")
-    # The URL to clone the registry: the one of origin, if any
-    clone_url = None
-    for s in dl.siblings(dataset=ds, result_renderer="disabled"):
-        if s["name"] == "origin":
-            clone_url = _public_url(s["url"])
-            break
-    if clone_url is None:
-        log.warning(
-            "Registry has no `origin` sibling, using its local path to clone "
-            "it in the download instructions"
-        )
-        clone_url = str(ds.pathobj.resolve())
     julio_version = version("julio")
     # Write HTML files
     output.mkdir(parents=True, exist_ok=True)
     (output / "index.html").write_text(
-        tem_idx.render(features=fs, version=julio_version),
+        tem_idx.render(
+            features=fs,
+            facets=facets,
+            registry=registry,
+            version=julio_version,
+        ),
     )
     for f in fs:
         md5 = f["md5"]
+        feature_dir, clone_url = sources[md5]
         # As written by generate_yaml, with the comments
         feature_yaml = (feature_dir / f"feature-{md5}.yaml").read_text()
         tem_render = tem_feature.render(
             feature=f,
             yaml=feature_yaml,
+            registry=registry,
             version=julio_version,
             dataset=clone_url,
         )
         (output / f"{md5}.html").write_text(tem_render)
-    # Copy JS
-    shutil.copy(Path(__file__).parent / "index.js", output / "index.js")
-    shutil.copy(Path(__file__).parent / "feature.js", output / "feature.js")
-    # Copy CSS
-    shutil.copy(Path(__file__).parent / "julio.css", output / "julio.css")
-    # Copy assets
-    shutil.copy(Path(__file__).parent / "logo.png", output / "logo.png")
+    # Copy the assets: the site does not use external resources
+    for asset in ("julio.js", "julio.css", "logo.png"):
+        shutil.copy(Path(__file__).parent / asset, output / asset)
     log.debug("Built static site")

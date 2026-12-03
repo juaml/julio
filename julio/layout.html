@@ -3,39 +3,41 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Julio Registry{% block title %}{% endblock %}</title>
-    <!-- TODO(synchon): use customized components -->
-    <link href="https://cdn.jsdelivr.net/npm/daisyui@5" rel="stylesheet" type="text/css" />
-    <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
-    <script src="https://cdn.jsdelivr.net/npm/jquery@3.7.0/dist/jquery.min.js" integrity="sha256-2Pmvv0kuTBOenSvLm6bvfBSSHrUJ+3A7x6P5Ebd07/g=" crossorigin="anonymous"></script>
-    {% block head %}{% endblock %}
-    <link href="julio.css" rel="stylesheet" type="text/css" />
+    <title>{% block title %}{% endblock %}{{registry.title}}</title>
+    <meta name="description" content="{{registry.description}}">
+    <script>
+      // Set the theme before the page is drawn, to avoid a flash
+      try {
+        const theme = localStorage.getItem("julio-theme");
+        if (theme === "light" || theme === "dark") {
+          document.documentElement.dataset.theme = theme;
+        }
+      } catch (e) {}
+    </script>
+    <link href="julio.css" rel="stylesheet" type="text/css">
+    <script src="julio.js" defer></script>
   </head>
-  <body class="antialiased md:subpixel-antialiased bg-base-100">
-    <div class="navbar bg-base-100 shadow-sm mb-4">
-      <div class="flex-1">
-        <a class="btn btn-ghost">
-          <img src="logo.png" alt="julio logo" class="h-[4rem] w-auto">
+  <body>
+    <header class="site-header">
+      <div class="container site-header-inner">
+        <a href="./index.html" class="site-brand">
+          <img src="logo.png" alt="julio" class="site-logo">
+          <span class="site-title">{{registry.title}}</span>
         </a>
+        <button type="button" class="btn btn-ghost btn-icon" id="theme-toggle" aria-label="Switch between light and dark theme" title="Switch theme">
+          <svg class="icon icon-sun" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+          <svg class="icon icon-moon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+        </button>
       </div>
-      <div class="flex justify-end">
-        <label class="toggle text-base-content">
-  			  <input type="checkbox" value="dark" class="theme-controller" />
-
-  			  <svg aria-label="sun" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><g stroke-linejoin="round" stroke-linecap="round" stroke-width="2" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2"></path><path d="M12 20v2"></path><path d="m4.93 4.93 1.41 1.41"></path><path d="m17.66 17.66 1.41 1.41"></path><path d="M2 12h2"></path><path d="M20 12h2"></path><path d="m6.34 17.66-1.41 1.41"></path><path d="m19.07 4.93-1.41 1.41"></path></g></svg>
-
-  			  <svg aria-label="moon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><g stroke-linejoin="round" stroke-linecap="round" stroke-width="2" fill="none" stroke="currentColor"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"></path></g></svg>
-
-        </label>
+    </header>
+    <main class="container">
+      {% block content %}{% endblock %}
+    </main>
+    <footer class="site-footer">
+      <div class="container">
+        Built with <a href="https://pypi.org/project/julio/">julio</a> {{version}}
+        · features computed with <a href="https://juaml.github.io/junifer/">junifer</a>
       </div>
-    </div>
-    {% block content %}{% endblock %}
+    </footer>
   </body>
-  <footer class="footer footer-center p-4">
-    <aside>
-      <p>Powered by <a href="https://pypi.org/project/julio/" class="link">julio</a> v{{version}}</p>
-    </aside>
-  </footer>
 </html>
-
-<script>{% block script %}{% endblock %}</script>

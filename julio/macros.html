@@ -1,0 +1,39 @@
+{# Show a parameter: nested tables for dictionaries, chips for lists #}
+{% macro value(v) -%}
+  {%- if v is mapping -%}
+    {%- if v -%}
+      <table class="table table-kv table-nested">
+        <tbody>
+          {%- for key, item in v.items() %}
+            <tr><th scope="row">{{key}}</th><td>{{ value(item) }}</td></tr>
+          {%- endfor %}
+        </tbody>
+      </table>
+    {%- else -%}
+      <span class="muted">none</span>
+    {%- endif -%}
+  {%- elif v is string -%}
+    <code>{{v}}</code>
+  {%- elif v is iterable -%}
+    {%- if v|length == 2 and v[0] is number and v[1] is number -%}
+      {# E.g., the limits of a frequency band #}
+      <code class="chip">{{v[0]}} – {{v[1]}}</code>
+    {%- elif v and v|reject("number")|reject("string")|list|length == 0 -%}
+      {%- for item in v %}<code class="chip">{{item}}</code>{% endfor -%}
+    {%- elif v|length == 1 -%}
+      {{ value(v[0]) }}
+    {%- elif v -%}
+      <ol class="param-list">
+        {%- for item in v %}<li>{{ value(item) }}</li>{% endfor %}
+      </ol>
+    {%- else -%}
+      <span class="muted">none</span>
+    {%- endif -%}
+  {%- elif v is none -%}
+    <span class="muted">None</span>
+  {%- elif v is sameas true or v is sameas false -%}
+    <code>{{v|lower}}</code>
+  {%- else -%}
+    <code>{{v}}</code>
+  {%- endif -%}
+{%- endmacro %}
