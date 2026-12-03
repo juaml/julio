@@ -86,7 +86,15 @@ julio build --registry my-registry --output site
 ```
 
 The download instructions of the site clone the registry from its `origin`
-sibling (e.g., the one added by `publish`).
+sibling (e.g., the one added by `publish`). The site has no external
+dependencies: it can be served from any static host, or opened from the
+files. Its title and description are set in `registry-config.yaml`:
+
+```yaml
+registry:
+  title: My lab's features
+  description: Features computed with junifer by my lab
+```
 
 The `-meta.yaml` files are a cache of the HDF5 files, so that the site is
 built without them. After updating julio, `build` warns if they were
@@ -152,3 +160,28 @@ a feature is the one at the end of its name (e.g.,
 The mappings are applied when building the site, so the changes apply to the
 features already in the registry. The components not in the mappings are
 shown with their class name.
+
+## Families
+
+The index of the site filters the features by dataset, marker and the
+parameters of the markers. Some values of a parameter are variants of a family,
+e.g., the parcellations `Schaefer100x7` to `Schaefer1000x17`: the `families`
+in `registry-config.yaml` filter them by family (Schaefer) and by each variant
+(ROIs and networks) instead. `create` writes the families of the parcellations
+and maps of junifer, and they can be edited, e.g., to add the parcellations of
+your lab:
+
+```yaml
+families:
+  parcellation:         # the parameter of the markers
+    - family: Schaefer
+      pattern: Schaefer(\d+)x(\d+)
+      variants: [ROIs, Networks]
+    - family: MyAtlas
+      pattern: MyAtlas_(\d+)mm
+      variants: [Resolution (mm)]
+```
+
+The pattern is a regular expression for the whole value, with one group for
+each variant. The values not in a family are their own family. Like the
+mappings, the families are applied when building the site.

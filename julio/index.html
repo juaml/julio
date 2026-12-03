@@ -1,41 +1,108 @@
 {% extends "layout.html" %}
-{% block title %} : index{% endblock %}
-{% block head %}
-  <link href="https://cdn.datatables.net/v/dt/dt-2.3.6/datatables.min.css" rel="stylesheet" integrity="sha384-kl/GL6Bf/pDfgmgFKZ4XzwANesvO6EBSlfZFyztPhoFTDcL7H8rdOAYRXwGyOfCK" crossorigin="anonymous">
-  <script src="https://cdn.datatables.net/v/dt/dt-2.3.6/datatables.min.js" integrity="sha384-18AyDs6cawP/DD9zgSqUrUeo+moSbSkFr4pe43ttGuiPDGYQitDsvTjtrDnVzrZg" crossorigin="anonymous"></script>
-  <script src="index.js"></script>
-{% endblock %}
 {% block content %}
-  <div class="overflow-x-auto rounded-box border border-base-300 bg-base-200 mx-4">
-     <table id="feature-table" class="table">
-       <thead>
-         <tr class="font-medium tracking-tight md:tracking-wide uppercase">
-           <th data-dt-order="disable">MD5</th>
-           <th>Name</th>
-           <th>Marker</th>
-           <th>Dataset</th>
-           <th data-dt-order="disable">Tags</th>
-           <th>Added on (UTC)</th>
-         </tr>
-       </thead>
-       <tbody>
-         {% for f in features %}
-           <tr>
-             <th class="font-mono"><a href="./{{f.md5}}.html" class="link link-hover">{{f.md5}}</a></th>
-             <td>{{f.name}}</td>
-             <td>{{f.marker.display_name}}</td>
-             <td>{{f.dataset.display_name}}</td>
-             <td>
-               <div>
-                 {% for t in f.tags %}
-                   <span class="badge badge-outline badge-info font-mono">{{t}}</span>
-                 {% endfor %}
-               </div>
-             </td>
-             <td>{{f.added_on}}</td>
-           </tr>
-         {% endfor %}
-       </tbody>
-    </table>
+  {% set datasets = features|map(attribute="dataset.display_name")|unique|list %}
+  {% set markers = features|map(attribute="measure")|unique|list %}
+  {% set total_size = features|selectattr("download_size")|sum(attribute="download_size") %}
+  <section class="intro">
+    <h1>{{registry.title}}</h1>
+    {% if registry.description %}<p class="lead">{{registry.description}}</p>{% endif %}
+    <dl class="stats">
+      <div><dt>Features</dt><dd>{{features|length}}</dd></div>
+      <div><dt>Datasets</dt><dd>{{datasets|length}}</dd></div>
+      <div><dt>Markers</dt><dd>{{markers|length}}</dd></div>
+      {% if total_size %}<div><dt>Data</dt><dd>{{total_size|filesizeformat}}</dd></div>{% endif %}
+    </dl>
+  </section>
+
+  <div class="browse">
+    <aside class="facets" id="facets" aria-label="Filters" hidden>
+      <div class="facets-header">
+        <h2>Filters</h2>
+        <button type="button" class="btn btn-link" id="clear-filters" hidden>Clear all</button>
+      </div>
+      {% for facet in facets %}
+        <fieldset class="facet{% if facet.parent %} facet-variant{% endif %}" data-facet="{{facet.key}}"{% if facet.parent %} data-parent="{{facet.parent}}" data-family="{{facet.family}}"{% endif %}>
+          <legend>{{facet.label}}</legend>
+          <ul>
+            {% for value, count in facet["values"] %}
+              <li{% if loop.index > 8 %} class="facet-more" hidden{% endif %}>
+                <label>
+                  <input type="checkbox" name="{{facet.key}}" value="{{value}}">
+                  <span class="facet-value">{{value}}</span>
+                  <span class="facet-count">{{count}}</span>
+                </label>
+              </li>
+            {% endfor %}
+          </ul>
+          {% if facet["values"]|length > 8 %}
+            <button type="button" class="btn btn-link facet-toggle" data-more="Show all {{facet['values']|length}}" data-less="Show fewer">Show all {{facet["values"]|length}}</button>
+          {% endif %}
+        </fieldset>
+      {% endfor %}
+    </aside>
+
+    <section class="results" aria-label="Features">
+      <div class="toolbar">
+        <div class="toolbar-controls">
+          <input type="search" id="search" class="input" placeholder="Search features" aria-label="Search features" hidden>
+          <details class="menu" id="columns-menu" hidden>
+            <summary class="btn btn-small">Columns</summary>
+            <div class="menu-panel">
+              {% for key, label in (("dataset", "Dataset"), ("marker", "Marker"), ("params", "Parameters"), ("samples", "Samples"), ("size", "Size"), ("added", "Added")) %}
+                <label><input type="checkbox" value="{{key}}"> {{label}}</label>
+              {% endfor %}
+            </div>
+          </details>
+        </div>
+        <p class="result-count" id="result-count" aria-live="polite">{{features|length}} features</p>
+      </div>
+      <div class="table-wrap">
+        <table class="table" id="feature-table">
+          <thead>
+            <tr>
+              <th scope="col" data-sort="name">Name</th>
+              <th scope="col" data-sort="dataset" class="col-dataset">Dataset</th>
+              <th scope="col" data-sort="marker" class="col-marker">Marker</th>
+              <th scope="col" data-sort="params" class="col-params">Parameters</th>
+              <th scope="col" data-sort="samples" class="num col-samples">Samples</th>
+              <th scope="col" data-sort="size" class="num col-size">Size</th>
+              <th scope="col" data-sort="added" class="col-added">Added</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for f in features %}
+              <tr data-md5="{{f.md5}}"
+                  data-name="{{f.name}}"
+                  data-dataset="{{f.dataset.display_name}}"
+                  data-marker="{{f.measure}}"
+                  data-samples="{{f.samples}}"
+                  data-size="{{f.download_size or 0}}"
+                  data-params="{{f.summary|map('last')|join(' ')}}"
+                  data-added="{{f.added_on}}">
+                <td class="cell-name">
+                  <a href="./{{f.md5}}.html">{{f.name|wbr}}</a>
+                </td>
+                <td class="col-dataset">{{f.dataset.display_name}}</td>
+                <td class="col-marker">{{f.measure}}</td>
+                <td class="col-params">
+                  {% for label, v in f.summary %}
+                    <div class="param"><span class="param-label">{{label}}</span> {{v|wbr}}</div>
+                  {% endfor %}
+                </td>
+                <td class="num col-samples">{{f.samples}}</td>
+                <td class="num col-size">{% if f.download_size %}{{f.download_size|filesizeformat}}{% endif %}</td>
+                <td class="col-added"><time datetime="{{f.added_on}}" title="{{f.added_on}} UTC">{{f.added_on[:10]}}</time></td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+        <p class="empty" id="empty" hidden>No features match the filters.</p>
+        <div class="show-all" id="show-all" hidden>
+          <span class="muted" id="show-all-text"></span>
+          <button type="button" class="btn btn-small" id="show-all-button"></button>
+        </div>
+      </div>
+    </section>
   </div>
+  <script type="application/json" id="feature-facets">{{features|facets_json}}</script>
 {% endblock %}

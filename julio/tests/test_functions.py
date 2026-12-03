@@ -27,9 +27,13 @@ from julio._utils import (
     CI_FILES,
     _apply_mappings,
     _data_info,
+    _download_size,
     _find_mapping,
     _generate_meta_yaml,
+    _parse_families,
     _public_url,
+    _set_summaries,
+    _site_facets,
 )
 
 
@@ -382,13 +386,18 @@ def test_build(tmp_path: Path) -> None:
     registry_path = _registry_with_features(tmp_path)
     output = tmp_path / "site" / "build"
     build(output=output, registry_path=registry_path)
-    for asset in ("index.js", "feature.js", "julio.css", "logo.png"):
+    for asset in ("julio.js", "julio.css", "logo.png"):
         assert (output / asset).is_file()
     md5s = HDF5FeatureStorage(uri=TESTS_DIR / "store.hdf5").list_features()
     index = (output / "index.html").read_text()
+    # The title of the registry, from its configuration
+    assert "<title>Feature registry</title>" in index
     for md5 in md5s:
         assert f'href="./{md5}.html"' in index
         page = (output / f"{md5}.html").read_text()
+        # The size to download, from git-annex
+        size = (registry_path / "features" / f"feature-{md5}.hdf5").stat()
+        assert f'data-size="{size.st_size}"' in index
         # The YAML of the feature, as written by generate_yaml
         feature_yaml = (
             registry_path / "features" / f"feature-{md5}.yaml"
@@ -414,7 +423,13 @@ def test_build(tmp_path: Path) -> None:
         text=True,
         env={**os.environ, "TZ": "UTC"},
     ).stdout.strip()
-    assert index.count(f"<td>{added_on}</td>") == len(md5s)
+    assert index.count(
+        f'title="{added_on} UTC">{added_on[:10]}</time>'
+    ) == len(md5s)
+    # The site does not load external resources
+    for name in ["index.html", *(f"{md5}.html" for md5 in md5s)]:
+        page = (output / name).read_text()
+        assert not re.search(r'(src|href)="https?://[^"]*\.(js|css)', page)
     # The registry is not changed
     assert not dl.Dataset(registry_path).repo.dirty
 
@@ -499,9 +514,11 @@ def test_build_mappings(tmp_path: Path) -> None:
     build(output=output, registry_path=registry_path)
     index = (output / "index.html").read_text()
     # Not in the mappings: the class
-    assert "<td>PartlyCloudyTestingDataGrabber</td>" in index
+    assert (
+        '<td class="col-dataset">PartlyCloudyTestingDataGrabber</td>' in index
+    )
     # In the mappings
-    assert "<td>Functional Connectivity</td>" in index
+    assert '<td class="col-marker">Functional Connectivity</td>' in index
     # The mappings are changed after adding the features
     config_path = registry_path / "registry-config.yaml"
     with config_path.open("r") as f:
@@ -518,13 +535,174 @@ def test_build_mappings(tmp_path: Path) -> None:
         yaml.dump(config, stream=f)
     build(output=output, registry_path=registry_path)
     index = (output / "index.html").read_text()
-    assert "<td>Partly Cloudy</td>" in index
-    assert ">Partly Cloudy</span>" in index
+    assert '<td class="col-dataset">Partly Cloudy</td>' in index
     md5 = next(
         iter(HDF5FeatureStorage(uri=TESTS_DIR / "store.hdf5").list_features())
     )
     page = (output / f"{md5}.html").read_text()
     assert "Partly Cloudy movie watching fMRI" in page
+    assert '<span class="tag">Partly Cloudy</span>' in page
+
+
+def test_build_registry_info(tmp_path: Path) -> None:
+    """Test the title and description of the registry in the site.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        Pytest fixture that provides a temporary directory.
+
+    """
+    registry_path = _registry_with_features(tmp_path)
+    config_path = registry_path / "registry-config.yaml"
+    with config_path.open("r") as f:
+        config = yaml.load(f)
+    config["registry"] = {"title": "My <lab>", "description": "Our features"}
+    with config_path.open("w") as f:
+        yaml.dump(config, stream=f)
+    output = tmp_path / "build"
+    build(output=output, registry_path=registry_path)
+    index = (output / "index.html").read_text()
+    assert "<title>My &lt;lab&gt;</title>" in index
+    assert "Our features" in index
+    # Registries created with older versions of julio have no title
+    del config["registry"]
+    with config_path.open("w") as f:
+        yaml.dump(config, stream=f)
+    build(output=output, registry_path=registry_path)
+    index = (output / "index.html").read_text()
+    assert "<title>Feature registry</title>" in index
+
+
+def test_site_facets() -> None:
+    """Test the filters of the index of the site."""
+
+    def meta(dataset: str, parcellation: list[str], method: str) -> dict:
+        return {
+            "md5": f"{dataset}{parcellation}{method}",
+            "dataset": {"display_name": dataset},
+            "marker": {"display_name": "FC"},
+            "measure": "FC",
+            "tags": ["fMRI"],
+            "marker_meta": {
+                "parcellation": parcellation,
+                "method": method,
+                "params": {"a": 1},
+            },
+        }
+
+    fs = [
+        meta("A", ["Schaefer1000x7"], "mean"),
+        meta("A", ["Schaefer200x7", "Tian"], "mean"),
+        meta("B", ["Schaefer200x7"], "mean"),
+    ]
+    # Only some markers have the parameter, with a single value
+    fs[0]["marker_meta"]["using"] = "junifer"
+    facets = _site_facets(fs)
+    # The filters with the same values for all the features are not shown,
+    # nor the parameters that can't be filtered by
+    assert [f["key"] for f in facets] == ["dataset", "param-parcellation"]
+    assert facets[0]["values"] == [("A", 2), ("B", 1)]
+    # Sorted by the numbers in the values
+    assert facets[1]["label"] == "Parcellation"
+    assert facets[1]["values"] == [
+        ("Schaefer200x7", 2),
+        ("Schaefer1000x7", 1),
+        ("Tian", 1),
+    ]
+    assert fs[1]["facets"]["param-parcellation"] == ["Schaefer200x7", "Tian"]
+
+
+def test_site_facets_families() -> None:
+    """Test the filters by family and variant of the parameters."""
+    families = _parse_families(
+        {
+            "parcellation": [
+                {
+                    "family": "Schaefer",
+                    "pattern": r"Schaefer(\d+)x(\d+)",
+                    "variants": ["ROIs", "Networks"],
+                },
+                {
+                    "family": "Tian",
+                    "pattern": r"TianxS(\d+)",
+                    "variants": ["Scale"],
+                },
+            ]
+        }
+    )
+    fs = [
+        {
+            "md5": str(i),
+            "dataset": {"display_name": "A"},
+            "marker": {"display_name": "FC"},
+            "measure": "FC",
+            "tags": [],
+            "marker_meta": {"parcellation": parcellation},
+        }
+        for i, parcellation in enumerate(
+            [
+                ["Schaefer100x7", "TianxS1"],
+                ["Schaefer1000x17", "TianxS2"],
+                ["Schaefer100x17"],
+                ["Glasser"],
+            ]
+        )
+    ]
+    facets = _site_facets(fs, families)
+    # The variants after their families, in the order of the configuration
+    assert [(f["key"], f["label"]) for f in facets] == [
+        ("family-parcellation", "Parcellation"),
+        ("variant-parcellation-0-0", "Schaefer ROIs"),
+        ("variant-parcellation-0-1", "Schaefer Networks"),
+        ("variant-parcellation-1-0", "Tian Scale"),
+    ]
+    # Not in a family: its own family
+    assert facets[0]["values"] == [
+        ("Glasser", 1),
+        ("Schaefer", 3),
+        ("Tian", 2),
+    ]
+    assert facets[1]["values"] == [("100", 2), ("1000", 1)]
+    assert facets[1]["family"] == "Schaefer"
+    assert facets[1]["parent"] == "family-parcellation"
+    assert facets[3]["values"] == [("1", 1), ("2", 1)]
+    assert fs[1]["facets"]["variant-parcellation-0-1"] == ["17"]
+    # The raw values are not filters
+    assert "param-parcellation" not in fs[0]["facets"]
+    # All the features with the same families: no filter of the families,
+    # and the variants are not under it
+    facets = _site_facets(fs[:2], families)
+    assert [f["key"] for f in facets] == [
+        "variant-parcellation-0-0",
+        "variant-parcellation-0-1",
+        "variant-parcellation-1-0",
+    ]
+    assert all("parent" not in f for f in facets)
+
+
+@pytest.mark.parametrize(
+    "family, match",
+    [
+        ({"family": "S", "pattern": "S(", "variants": []}, "Invalid pattern"),
+        ({"family": "S", "variants": []}, "Invalid pattern"),
+        ({"family": "S", "pattern": r"S(\d+)"}, "one variant for each"),
+        ({"pattern": r"S(\d+)", "variants": ["ROIs"]}, "needs a name"),
+    ],
+)
+def test_parse_families_invalid(family: dict, match: str) -> None:
+    """Test the errors of invalid families.
+
+    Parameters
+    ----------
+    family : dict
+        The family.
+    match : str
+        The expected error.
+
+    """
+    with pytest.raises(RuntimeError, match=match):
+        _parse_families({"parcellation": [family]})
 
 
 def test_apply_mappings_outputs() -> None:
@@ -620,6 +798,88 @@ def test_apply_mappings_match() -> None:
         _apply_mappings(meta, mappings)["dataset"]["display_name"]
         == "PatternDataGrabber"
     )
+
+
+def test_site_facets_nested() -> None:
+    """Test the filters by the nested parameters of the markers."""
+    fs = [
+        {
+            "md5": method,
+            "dataset": {"display_name": "A"},
+            "marker": {"display_name": "PSD"},
+            "measure": "PSD",
+            "tags": [],
+            "marker_meta": {
+                "estimator": {"method": method, "fmax": 45.0},
+                "bands": {"alpha": [8.0, 12.0]},
+            },
+        }
+        for method in ("welch", "multitaper")
+    ]
+    facets = _site_facets(fs)
+    assert [(f["key"], f["label"]) for f in facets] == [
+        ("param-estimator.method", "Estimator \u203a Method"),
+    ]
+    assert fs[0]["facets"]["param-estimator.method"] == ["welch"]
+
+
+def test_set_summaries() -> None:
+    """Test the summary of the parameters that tell the features apart."""
+    fs = [
+        {
+            "md5": str(i),
+            "dataset": {"display_name": "A"},
+            "marker": {"display_name": "PSD"},
+            "measure": "PSD",
+            "tags": [],
+            "marker_meta": {
+                "parcellation": parcellation,
+                "estimator": {"method": method, "fmax": 45.0},
+            },
+        }
+        for i, (parcellation, method) in enumerate(
+            [(["Schaefer100x7"], "welch"), (["Schaefer200x7"], "multitaper")]
+        )
+    ]
+    families = _parse_families(
+        {
+            "parcellation": [
+                {
+                    "family": "Schaefer",
+                    "pattern": r"Schaefer(\d+)x(\d+)",
+                    "variants": ["ROIs", "Networks"],
+                }
+            ]
+        }
+    )
+    _set_summaries(fs, _site_facets(fs, families))
+    # Only the parameters that differ, with their values
+    assert fs[0]["summary"] == [
+        ("Parcellation", "Schaefer100x7"),
+        ("Estimator \u203a Method", "welch"),
+    ]
+    assert fs[1]["summary"][1] == ("Estimator \u203a Method", "multitaper")
+
+
+def test_download_size(tmp_path: Path) -> None:
+    """Test the size of the features, with and without their content.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        Pytest fixture that provides a temporary directory.
+
+    """
+    path = tmp_path / "feature.hdf5"
+    assert _download_size(path) is None
+    path.write_bytes(b"12345")
+    assert _download_size(path) == 5
+    # Annexed without content
+    link = tmp_path / "link.hdf5"
+    link.symlink_to(
+        ".git/annex/objects/x/y/MD5E-s1234--abc.hdf5/MD5E-s1234--abc.hdf5"
+    )
+    assert _download_size(link) == 1234
 
 
 def test_apply_mappings() -> None:
