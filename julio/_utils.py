@@ -26,7 +26,7 @@ from jinja2 import (
     select_autoescape,
 )
 from jinja2.utils import htmlsafe_json_dumps
-from junifer.api import generate_yaml, parse_yaml
+from junifer.api import generate_yaml
 from junifer.storage import HDF5FeatureStorage
 from junifer.utils import yaml
 from markupsafe import Markup, escape
@@ -244,9 +244,16 @@ def _get_storage_path(yaml_path: Path) -> Path:
     """
     log = logger.bind(cmd="parse_yaml", path=str(yaml_path.resolve()))
     log.debug("Parsing junifer YAML")
-    # junifer resolves the storage URI relative to the YAML
-    contents = parse_yaml(yaml_path)
-    storage = contents.get("storage", {})
+    if not yaml_path.is_file():
+        raise RuntimeError(f"File does not exist: {yaml_path.resolve()!s}")
+    # Read the YAML as is, not with junifer's `parse_yaml`: it imports the
+    # modules in `with` (e.g., the package of a custom datagrabber), which
+    # are not needed to add the features
+    contents = yaml.load(yaml_path) or {}
+    storage = dict(contents.get("storage", {}))
+    # As junifer, the storage URI is relative to the YAML
+    if "uri" in storage:
+        storage["uri"] = str((yaml_path.parent / storage["uri"]).resolve())
     if storage.get("kind") != "HDF5FeatureStorage":
         raise RuntimeError(
             f"Unsupported storage kind `{storage.get('kind')}` in "
