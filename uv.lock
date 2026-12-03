@@ -1,6 +1,6 @@
 version = 1
-revision = 3
-requires-python = ">=3.11"
+revision = 5
+requires-python = ">=3.11.5"
 resolution-markers = [
     "python_full_version >= '3.14' and sys_platform == 'win32'",
     "python_full_version >= '3.14' and sys_platform == 'emscripten'",
@@ -680,7 +680,7 @@ requires-dist = [
     { name = "click", specifier = ">=8.1.3,<8.2" },
     { name = "datalad", specifier = ">=1.0.0,<1.3.0" },
     { name = "h5io", specifier = ">=0.2.5,<0.3" },
-    { name = "junifer", git = "https://github.com/juaml/junifer?branch=feat%2Fgenerate-yaml" },
+    { name = "junifer", specifier = ">=0.0.9" },
     { name = "lazy-loader", specifier = "==0.4" },
     { name = "pre-commit", marker = "extra == 'dev'" },
     { name = "ruff", marker = "extra == 'dev'" },
@@ -693,8 +693,8 @@ provides-extras = ["dev"]
 
 [[package]]
 name = "junifer"
-version = "0.0.9.dev1"
-source = { git = "https://github.com/juaml/junifer?branch=feat%2Fgenerate-yaml#e289559f46ee64f69201df3eaef14f261425946f" }
+version = "0.0.9"
+source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "aenum" },
     { name = "click" },
@@ -717,6 +717,10 @@ dependencies = [
     { name = "templateflow" },
     { name = "tqdm" },
     { name = "typing-extensions", marker = "python_full_version < '3.12'" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/ce/1b/2e784bf1b2e30d58d8eb20f7dfed984c1d101dcf1c612dce381fdae8927d/junifer-0.0.9.tar.gz", hash = "sha256:f2c5ec6f48084337dc98b0690039c9282e08817c96af9bb5077ec0e4b70f3140", size = 932324, upload-time = "2026-12-03T10:36:25.577Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/91/a0/1ea0b7d433ec2ff6eed893507df38909132c0f9a04e5e16acdf5195eb153/junifer-0.0.9-py3-none-any.whl", hash = "sha256:6a9195fc7f3696a7ad624846269248470582941b066fb0180fd720d2a61a5970", size = 742338, upload-time = "2026-12-03T10:36:23.61Z" },
 ]
 
 [[package]]
