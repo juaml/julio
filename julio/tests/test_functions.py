@@ -159,6 +159,42 @@ def test_add(tmp_path: Path) -> None:
     assert _n_commits(registry_path) == n_commits + 1
 
 
+def test_meta_yaml_numpy_values() -> None:
+    """Test the meta YAML with NumPy values in the storage metadata."""
+    # As the features on coordinates (e.g., Power2011), whose column
+    # headers are the numbers of the spheres
+    data = {
+        "data": np.zeros((2, 3)),
+        "element": [{"subject": "01"}, {"subject": "02"}],
+        "column_headers": [np.int64(1), np.int64(2), np.int64(3)],
+        "row_headers": np.array(["a", "b"]),
+        "extra": {"value": np.float32(0.5), "pair": (np.int64(1), 2)},
+    }
+    meta = {
+        "name": "BOLD_spheres_aggregation",
+        "datagrabber": {"class": "SomeDataGrabber"},
+        "marker": {"class": "SphereAggregation"},
+        "dependencies": {"junifer": "0.0.9"},
+    }
+    feature_yaml = {
+        "datagrabber": {"kind": "SomeDataGrabber"},
+        "markers": [{"kind": "SphereAggregation", "name": "spheres"}],
+    }
+    generated = _generate_meta_yaml(
+        feature_md5="abc",
+        meta=meta,
+        data=data,
+        feature_yaml=feature_yaml,
+    )
+    stream = io.StringIO()
+    yaml.dump(generated, stream=stream)
+    stream.seek(0)
+    storage_meta = yaml.load(stream)["storage_meta"]
+    assert storage_meta["column_headers"] == [1, 2, 3]
+    assert storage_meta["row_headers"] == ["a", "b"]
+    assert storage_meta["extra"] == {"value": 0.5, "pair": [1, 2]}
+
+
 def test_add_meta_from_hdf5(tmp_path: Path) -> None:
     """Test that the meta YAML can be generated again from the HDF5 file.
 
