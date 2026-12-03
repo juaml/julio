@@ -229,6 +229,62 @@ def test_add_with_missing_module(tmp_path: Path) -> None:
     assert len(list(f_dir.glob("*-meta.yaml"))) == 2
 
 
+@pytest.mark.parametrize("uri_kind", ["absolute", "relative", "dot"])
+def test_add_storage_uri(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, uri_kind: str
+) -> None:
+    """Test the absolute and relative (to the YAML) storage URIs.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        Pytest fixture that provides a temporary directory.
+    monkeypatch : pytest.MonkeyPatch
+        Pytest fixture to change the working directory.
+    uri_kind : str
+        The parametrized kind of storage URI.
+
+    """
+    registry_path = tmp_path / "test_registry"
+    create(registry_path)
+    yaml_dir = tmp_path / "yamls"
+    yaml_dir.mkdir()
+    store = tmp_path / "storage" / "store.hdf5"
+    store.parent.mkdir()
+    shutil.copy(TESTS_DIR / "store.hdf5", store)
+    if uri_kind == "absolute":
+        uri = str(store)
+    elif uri_kind == "relative":
+        uri = "../storage/store.hdf5"
+    else:
+        # Next to the YAML
+        shutil.copy(store, yaml_dir / "store.hdf5")
+        uri = "./store.hdf5"
+    with (TESTS_DIR / "valid.yaml").open("r") as f:
+        contents = yaml.load(f)
+    contents["storage"]["uri"] = uri
+    yaml_path = yaml_dir / "features.yaml"
+    with yaml_path.open("w") as f:
+        yaml.dump(contents, stream=f)
+    # Relative to the YAML, not to the working directory: at another depth,
+    # for the relative URI to point elsewhere from it
+    cwd = tmp_path / "elsewhere" / "deeper"
+    cwd.mkdir(parents=True)
+    monkeypatch.chdir(cwd)
+    add(yaml_path=yaml_path, registry_path=registry_path)
+    f_dir = registry_path / "features"
+    assert len(list(f_dir.glob("*-meta.yaml"))) == 2
+    # Also with a relative path to the YAML
+    registry_path = tmp_path / "test_registry_rel"
+    create(registry_path)
+    add(
+        yaml_path=Path("..") / ".." / "yamls" / "features.yaml",
+        registry_path=registry_path,
+    )
+    f_dir = registry_path / "features"
+    assert len(list(f_dir.glob("*-meta.yaml"))) == 2
+
+
 @pytest.mark.parametrize(
     "yml",
     [
