@@ -72,6 +72,24 @@ mappings:
         - HCP1200
       description: HCP1200 3T/7T MR scans from young healthy adults twins and non-twin siblings (ages 22-35)
 
+    - class: HCP1200fMRIPrep
+      display_name: WU-Minn HCP1200 (fMRIPrep 25.1.4)
+      tags:
+        - HCP1200
+        - fMRIPrep
+      description: fMRIPrep 25.1.4 derivatives of the HCP1200 3T resting-state
+        scans (REST1 and REST2, LR and RL phase encodings) from young healthy
+        adults twins and non-twin siblings (ages 22-35), with juni-farm
+
+    - class: DataladHCP1200fMRIPrep
+      display_name: WU-Minn HCP1200 (fMRIPrep 25.1.4)
+      tags:
+        - HCP1200
+        - fMRIPrep
+      description: fMRIPrep 25.1.4 derivatives of the HCP1200 3T resting-state
+        scans (REST1 and REST2, LR and RL phase encodings) from young healthy
+        adults twins and non-twin siblings (ages 22-35), with juni-farm
+
     - class: DataladAOMICID1000
       display_name: AOMIC ID1000
       tags:
