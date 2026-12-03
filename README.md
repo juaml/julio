@@ -96,6 +96,24 @@ registry:
   description: Features computed with junifer by my lab
 ```
 
+A registry can include other registries as DataLad subdatasets, e.g., to
+browse the features of a group whose registries are kept in different storages,
+each with its own access rules. Its site shows the features of all of them, and
+the download instructions of each feature clone the registry that has it:
+
+```
+datalad clone -d group-registry <url-of-a-registry> group-registry/aomic
+```
+
+`build` installs the nested registries without their data (only git), and skips
+the ones that it cannot install (e.g., without access). Their mappings are used
+for the classes that the registry that includes them does not map. To update
+them to the latest version of the registries (and save it):
+
+```
+datalad update -r --how merge --dataset group-registry
+```
+
 The `-meta.yaml` files are a cache of the HDF5 files, so that the site is
 built without them. After updating julio, `build` warns if they were
 generated with another version: generate them again from the HDF5 files (which

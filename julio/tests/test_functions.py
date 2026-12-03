@@ -544,6 +544,63 @@ def test_build_mappings(tmp_path: Path) -> None:
     assert '<span class="tag">Partly Cloudy</span>' in page
 
 
+def test_build_nested(tmp_path: Path) -> None:
+    """Test static site building for a registry with nested registries.
+
+    Parameters
+    ----------
+    tmp_path : Path
+        Pytest fixture that provides a temporary directory.
+
+    """
+    # A registry with features, with its own mappings
+    inner_path = _registry_with_features(tmp_path)
+    config_path = inner_path / "registry-config.yaml"
+    with config_path.open("r") as f:
+        config = yaml.load(f)
+    config["mappings"]["datagrabbers"].append(
+        {
+            "class": "PartlyCloudyTestingDataGrabber",
+            "display_name": "Partly Cloudy",
+            "description": "",
+        }
+    )
+    for mapping in config["mappings"]["markers"]:
+        if mapping["class"] == "FunctionalConnectivityParcels":
+            mapping["display_name"] = "Inner FC"
+    with config_path.open("w") as f:
+        yaml.dump(config, stream=f)
+    dl.save(dataset=inner_path, message="Map the datagrabber")
+    # A registry that cannot be installed (e.g., without access)
+    gone_path = tmp_path / "gone"
+    create(gone_path)
+    # The registries nested in another one, without features
+    top_path = tmp_path / "top"
+    create(top_path)
+    dl.clone(source=inner_path, path=top_path / "inner", dataset=top_path)
+    dl.clone(source=gone_path, path=top_path / "gone", dataset=top_path)
+    gone_path.rename(tmp_path / "moved")
+    # Build from a clone, where the nested registries are not installed
+    clone_path = tmp_path / "clone"
+    dl.clone(source=top_path, path=clone_path)
+    output = tmp_path / "build"
+    build(output=output, registry_path=clone_path)
+    index = (output / "index.html").read_text()
+    md5s = HDF5FeatureStorage(uri=TESTS_DIR / "store.hdf5").list_features()
+    for md5 in md5s:
+        assert f'href="./{md5}.html"' in index
+        page = (output / f"{md5}.html").read_text()
+        # Cloned from the registry of the feature
+        assert f"datalad clone {inner_path!s} registry" in page
+    # The mappings of the nested registry, for the classes the top one does
+    # not map
+    assert '<td class="col-dataset">Partly Cloudy</td>' in index
+    assert '<td class="col-marker">Functional Connectivity</td>' in index
+    assert "Inner FC" not in index
+    # The registry is not changed
+    assert not dl.Dataset(clone_path).repo.dirty
+
+
 def test_build_registry_info(tmp_path: Path) -> None:
     """Test the title and description of the registry in the site.
 

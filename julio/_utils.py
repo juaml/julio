@@ -1205,6 +1205,119 @@ def _set_summaries(fs: list[dict], facets: list[dict]) -> None:
             f["summary"].append((label, str(value)))
 
 
+def _merge_mappings(parent: dict, child: dict) -> dict:
+    """Merge the mappings of a nested registry into the ones of its parent.
+
+    The mappings of the parent win: the ones of the child are only used for
+    the classes that the parent does not map.
+
+    Parameters
+    ----------
+    parent : dict
+        Mappings of the parent registry.
+    child : dict
+        Mappings of the nested registry.
+
+    Returns
+    -------
+    dict
+        The merged mappings.
+
+    """
+    out = {}
+    for kind in {**parent, **child}:
+        mapped = parent.get(kind) or []
+        classes = {m["class"] for m in mapped}
+        out[kind] = mapped + [
+            m for m in child.get(kind) or [] if m["class"] not in classes
+        ]
+    return out
+
+
+def _find_registries(
+    ds: dl.Dataset, mappings: dict, log: Any
+) -> list[tuple[dl.Dataset, dict]]:
+    """Find a registry and the registries nested in it (its subdatasets).
+
+    The subdatasets are installed without their data (only git). The ones
+    that cannot be installed (e.g., without access) are skipped.
+
+    Parameters
+    ----------
+    ds : dl.Dataset
+        Dataset of the registry.
+    mappings : dict
+        Mappings of the registries it is nested in, which win over its own.
+    log : Any
+        Logger.
+
+    Returns
+    -------
+    list of tuple
+        The registries, with the mappings to apply to their features.
+
+    """
+    with (ds.pathobj / "registry-config.yaml").open("r") as stream:
+        config = yaml.load(stream)
+    mappings = _merge_mappings(mappings, config.get("mappings") or {})
+    out = [(ds, mappings)]
+    for sub in dl.subdatasets(
+        dataset=ds,
+        state="any",
+        on_failure="ignore",
+        result_renderer="disabled",
+    ):
+        if sub.get("status") != "ok":
+            continue
+        if sub.get("state") == "absent":
+            try:
+                dl.get(
+                    path=sub["path"],
+                    dataset=ds,
+                    get_data=False,
+                    on_failure="stop",
+                    result_renderer="disabled",
+                )
+            except IncompleteResultsError as e:
+                log.warning(
+                    f"Skipping the subdataset at {sub['path']}: it could not "
+                    "be installed",
+                    error=str(e),
+                )
+                continue
+        subds = dl.Dataset(sub["path"])
+        if is_julio_registry(subds):
+            out.extend(_find_registries(subds, mappings, log))
+    return out
+
+
+def _clone_url(ds: dl.Dataset, log: Any) -> str:
+    """Get the URL to clone a registry: the one of origin, if any.
+
+    Parameters
+    ----------
+    ds : dl.Dataset
+        Dataset of the registry.
+    log : Any
+        Logger.
+
+    Returns
+    -------
+    str
+        The URL of origin, or the local path of the registry.
+
+    """
+    for s in dl.siblings(dataset=ds, result_renderer="disabled"):
+        if s["name"] == "origin":
+            return _public_url(s["url"])
+    log.warning(
+        "Registry has no `origin` sibling, using its local path to clone "
+        "it in the download instructions",
+        path=str(ds.pathobj),
+    )
+    return str(ds.pathobj.resolve())
+
+
 def build_site(output: Path, ds: dl.Dataset) -> None:
     """Build the static site.
 
@@ -1222,34 +1335,48 @@ def build_site(output: Path, ds: dl.Dataset) -> None:
         output=str(output.resolve()),
     )
     log.debug("Building static site")
-    feature_dir = ds.pathobj / "features"
     # The current configuration of the registry
     with (ds.pathobj / "registry-config.yaml").open("r") as stream:
         config = yaml.load(stream)
-    mappings = config["mappings"]
     # Registries created with older versions of julio have no title
     registry = {
         "title": "Feature registry",
         "description": "",
         **(config.get("registry") or {}),
     }
-    # Gather available meta files
+    # Gather available meta files, of the registry and the nested ones
     fs = []
-    for f in sorted(glob.iglob(str((feature_dir / "*-meta.yaml").resolve()))):
-        with Path(f).open("r") as stream:
-            fs.append(_apply_mappings(yaml.load(stream), mappings))
+    # MD5 -> where the files of the feature are, and the URL to clone them
+    sources = {}
+    for reg, mappings in _find_registries(ds, {}, log):
+        feature_dir = reg.pathobj / "features"
+        clone_url = _clone_url(reg, log)
+        added_on = _added_on(reg)
+        for f in sorted(
+            glob.iglob(str((feature_dir / "*-meta.yaml").resolve()))
+        ):
+            with Path(f).open("r") as stream:
+                meta = _apply_mappings(yaml.load(stream), mappings)
+            md5 = meta["md5"]
+            if md5 in sources:
+                log.warning(
+                    f"Feature {md5} is in several registries, showing the "
+                    f"one in {sources[md5][0].parent}",
+                    path=str(reg.pathobj),
+                )
+                continue
+            sources[md5] = (feature_dir, clone_url)
+            meta["added_on"] = added_on.get(md5, "")
+            meta["download_size"] = _download_size(
+                feature_dir / f"feature-{md5}.hdf5"
+            )
+            fs.append(meta)
     outdated = [f["md5"] for f in fs if f.get("meta_version") != META_VERSION]
     if outdated:
         log.warning(
             f"{len(outdated)} feature(s) were indexed with another version of "
             "julio and might not be shown correctly: run `julio reindex`",
             features=outdated,
-        )
-    added_on = _added_on(ds)
-    for f in fs:
-        f["added_on"] = added_on.get(f["md5"], "")
-        f["download_size"] = _download_size(
-            feature_dir / f"feature-{f['md5']}.hdf5"
         )
     facets = _site_facets(fs, _parse_families(config.get("families")))
     _set_summaries(fs, facets)
@@ -1258,18 +1385,6 @@ def build_site(output: Path, ds: dl.Dataset) -> None:
     # Load templates
     tem_idx = JINJA_ENV.get_template("index.html")
     tem_feature = JINJA_ENV.get_template("feature.html")
-    # The URL to clone the registry: the one of origin, if any
-    clone_url = None
-    for s in dl.siblings(dataset=ds, result_renderer="disabled"):
-        if s["name"] == "origin":
-            clone_url = _public_url(s["url"])
-            break
-    if clone_url is None:
-        log.warning(
-            "Registry has no `origin` sibling, using its local path to clone "
-            "it in the download instructions"
-        )
-        clone_url = str(ds.pathobj.resolve())
     julio_version = version("julio")
     # Write HTML files
     output.mkdir(parents=True, exist_ok=True)
@@ -1283,6 +1398,7 @@ def build_site(output: Path, ds: dl.Dataset) -> None:
     )
     for f in fs:
         md5 = f["md5"]
+        feature_dir, clone_url = sources[md5]
         # As written by generate_yaml, with the comments
         feature_yaml = (feature_dir / f"feature-{md5}.yaml").read_text()
         tem_render = tem_feature.render(
