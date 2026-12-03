@@ -19,6 +19,9 @@
       {% if feature.download_size %}<div><dt>Download</dt><dd>{{feature.download_size|filesizeformat}}</dd></div>{% endif %}
       <div><dt>Added (UTC)</dt><dd>{{feature.added_on}}</dd></div>
     </dl>
+    {% if notes.issues %}
+      <p><a class="badge-warning" href="#yaml-section">{{notes.issues|length}} reproducibility issue{{"s" if notes.issues|length > 1}}</a></p>
+    {% endif %}
     <p class="md5">MD5 <code id="md5">{{feature.md5}}</code>
       <button type="button" class="btn btn-ghost btn-small" data-copy="#md5">Copy</button>
     </p>
@@ -85,6 +88,18 @@ df = storage.read_df(feature_md5="{{feature.md5}}")</code></pre>
       </div>
     </div>
     <p class="muted">The junifer YAML to compute the feature again.</p>
+    {% if notes.issues %}
+      <div class="callout callout-warning" role="note">
+        <p><strong>Issues</strong> to solve before computing it again:</p>
+        <ul>{% for x in notes.issues %}<li>{{x|ticks}}</li>{% endfor %}</ul>
+      </div>
+    {% endif %}
+    {% if notes.notes %}
+      <div class="callout" role="note">
+        <p><strong>Notes</strong></p>
+        <ul>{% for x in notes.notes %}<li>{{x|ticks}}</li>{% endfor %}</ul>
+      </div>
+    {% endif %}
     <div class="code-block">
       <pre><code class="language-yaml" id="yaml">{{yaml}}</code></pre>
     </div>
