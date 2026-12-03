@@ -772,6 +772,10 @@ JINJA_ENV = Environment(
 JINJA_ENV.filters["wbr"] = lambda text: escape(str(text)).replace(
     "_", Markup("_<wbr>")
 )
+# Show the text in backticks (e.g., in the notes of junifer) as code
+JINJA_ENV.filters["ticks"] = lambda text: Markup(
+    re.sub(r"`([^`]+)`", r"<code>\1</code>", str(escape(str(text))))
+)
 # The values of the filters of each feature, for the index
 JINJA_ENV.filters["facets_json"] = lambda fs: htmlsafe_json_dumps(
     {f["md5"]: f["facets"] for f in fs}
@@ -1318,6 +1322,50 @@ def _clone_url(ds: dl.Dataset, log: Any) -> str:
     return str(ds.pathobj.resolve())
 
 
+def _yaml_notes(text: str) -> dict[str, list[str]]:
+    """Get the notes and issues that junifer writes in the YAML of a feature.
+
+    ``generate_yaml`` writes them in the comment at the start of the YAML
+    (e.g., that a component is not built in and needs ``with``).
+
+    Parameters
+    ----------
+    text : str
+        The YAML of the feature, as written by ``generate_yaml``.
+
+    Returns
+    -------
+    dict
+        The items of the sections ``Notes`` and ``Issues`` (``notes`` and
+        ``issues``), empty if there are none.
+
+    """
+    out: dict[str, list[str]] = {"notes": [], "issues": []}
+    section = None
+    for line in text.splitlines():
+        if not line.startswith("#"):
+            # The end of the comment at the start
+            if line.strip():
+                break
+            continue
+        content = line[1:].strip()
+        # E.g., "# Issues:" (1), "#   - An issue" (3), "#     more" (5)
+        indent = len(line[1:]) - len(line[1:].lstrip())
+        if indent <= 1:
+            # A section (e.g., "Issues:", "Computed with:") or other text
+            section = (
+                out[content[:-1].lower()]
+                if content in ("Notes:", "Issues:")
+                else None
+            )
+        elif section is not None and content.startswith("- "):
+            section.append(content[2:])
+        elif section is not None and section and content:
+            # The continuation of an item over several lines
+            section[-1] += f" {content}"
+    return out
+
+
 def build_site(output: Path, ds: dl.Dataset) -> None:
     """Build the static site.
 
@@ -1404,6 +1452,7 @@ def build_site(output: Path, ds: dl.Dataset) -> None:
         tem_render = tem_feature.render(
             feature=f,
             yaml=feature_yaml,
+            notes=_yaml_notes(feature_yaml),
             registry=registry,
             version=julio_version,
             dataset=clone_url,

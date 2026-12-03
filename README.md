@@ -88,7 +88,9 @@ julio build --registry my-registry --output site
 The download instructions of the site clone the registry from its `origin`
 sibling (e.g., the one added by `publish`). The site has no external
 dependencies: it can be served from any static host, or opened from the
-files. Its title and description are set in `registry-config.yaml`:
+files. The page of each feature shows the notes and issues that junifer
+wrote in its YAML to compute it again (e.g., a component that is not built in
+and needs `with`). Its title and description are set in `registry-config.yaml`:
 
 ```yaml
 registry:
