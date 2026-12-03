@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "julio"
 description = "Junifer feature registry"
 readme = "README.md"
-requires-python = ">=3.11"
+requires-python = ">=3.11.5"
 license = {text = "AGPL-3.0-only"}
 authors = [
     { name = "Synchon Mandal", email = "s.mandal@fz-juelich.de" },
@@ -39,7 +39,7 @@ dependencies = [
     "lazy_loader==0.4",
     "structlog>=25.0.0,<26.0.0",
     "h5io>=0.2.5,<0.3",
-    "junifer>=0.0.9.dev0",
+    "junifer>=0.0.9",
     "tqdm>=4.66.1",
 ]
 dynamic = ["version"]
@@ -64,10 +64,6 @@ dev = [
 ################
 # Tool configs #
 ################
-
-[tool.uv.sources]
-# TODO: remove when junifer 0.0.9 is released
-junifer = { git = "https://github.com/juaml/junifer", branch = "feat/generate-yaml" }
 
 [tool.setuptools]
 packages = ["julio"]
